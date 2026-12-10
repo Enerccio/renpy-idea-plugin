@@ -58,8 +58,10 @@ object RenpyIndex {
 
     /** Keys that have at least one declaration in [scope]. */
     fun allKeys(key: StubIndexKey<String, RenpyDeclaration>, project: Project, scope: GlobalSearchScope = scope(project)): Collection<String> {
-        val result = mutableListOf<String>()
-        StubIndex.getInstance().processAllKeys(key, { result += it; true }, scope)
-        return result
+        val candidates = mutableListOf<String>()
+        StubIndex.getInstance().processAllKeys(key, { candidates += it; true }, scope)
+        // The key list may still hold keys of files that are gone or out of scope.
+        val index = StubIndex.getInstance()
+        return candidates.filter { index.getContainingFilesIterator(key, it, project, scope).hasNext() }
     }
 }

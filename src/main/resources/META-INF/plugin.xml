@@ -28,6 +28,8 @@
       <li>Translations: dialogue and its translate blocks linked both ways, dialogue missing a
           language and translations of dialogue that no longer exists reported, and translations
           generated with the SDK's own translate command (Tools menu)</li>
+      <li>Story graph: a "Ren'Py Story" tool window showing the game's labels and how jumps,
+          calls, menu choices, fall-throughs and screen actions connect them</li>
     </ul>
     ]]></description>
 
@@ -69,6 +71,11 @@
                          implementationClass="com.github.enerccio.renpy.translation.RenpyStaleTranslationInspection"/>
         <codeInsight.lineMarkerProvider language="RenPy" implementationClass="com.github.enerccio.renpy.translation.RenpyTranslationLineMarkerProvider"/>
         <fileBasedIndex implementation="com.github.enerccio.renpy.translation.RenpyTranslationIndex"/>
+        <toolWindow id="Ren'Py Story" anchor="right" icon="AllIcons.Toolwindows.ToolWindowHierarchy" doNotActivateOnStart="true"
+                    factoryClass="com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory"/>
+        <localInspection language="RenPy" shortName="RenpyUnreachedLabel" groupName="Ren'Py"
+                         displayName="Label nothing leads to" enabledByDefault="false" level="WEAK WARNING"
+                         implementationClass="com.github.enerccio.renpy.flow.RenpyUnreachedLabelInspection"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyLabelIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyScreenIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyImageIndex"/>
@@ -100,6 +107,9 @@
 
     <actions>
         <action id="Renpy.WarpHere" class="com.github.enerccio.renpy.run.RenpyWarpHereAction">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="Renpy.ShowInStory" class="com.github.enerccio.renpy.flow.RenpyShowInStoryAction">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
         <action id="Renpy.GenerateTranslations" class="com.github.enerccio.renpy.translation.RenpyGenerateTranslationsAction">

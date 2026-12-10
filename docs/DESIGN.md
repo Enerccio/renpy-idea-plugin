@@ -139,6 +139,13 @@ Rename covers labels, screens, characters, transforms and styles, including the 
 - **Parsing.** A block of a statement the parser does not know (a creator-defined statement such as the tutorial's `example:`, registered with `block="script"`) is read as script, so its labels and dialogue count; `testcase`/`testsuite` blocks keep their own language.
 - Not yet: `translate strings` (menu choices, `_()`), and `translate python`/`style` blocks beyond parsing.
 
+### 4.8 Story graph (v0.7)
+
+- **Model** (`RenpyFlowGraph`, cached until PSI changes). Nodes: the game's labels (not `call x from y` or `menu name:` labels, which only mark a statement; not translation files or the SDK) with their dialogue lines and words, and screens that send the player to a label. Edges: `jump`, `call`, a menu choice's jump or call (with the choice's text), the end of a label running on into the next label (unless its block ends in `jump`/`return` or a menu or if/else whose every way does), and `Jump("x")`, `Call("x")`, `Start("x")`, `renpy.jump("x")`, ... in screens and Python. Edges inside `if`/`while` are marked conditional. A label nothing leads to is "not reached", unless Ren'Py enters it itself (`start`, `splashscreen`, `after_load`, ...) or its name appears in a string (`call expression` with a name from data), which is shown as "from Python".
+- **Layout** (`RenpyFlowLayout`): back edges found by depth-first search from the entry labels, layers by longest path, sources one layer above their first target, order by barycenter sweeps; nodes with no edges in rows under the story.
+- **Tool window** "Ren'Py Story": zoom (Ctrl+wheel, buttons, fit), tooltips with counts, double-click opens the label, the selected node's edges highlighted, menu choices' text above their target, rebuilt a moment after scripts change. "Show in Story Graph" in the editor's context menu selects the label at the caret. The graph can be copied as Graphviz DOT.
+- **Inspection** "Label nothing leads to" (off by default).
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model
@@ -296,8 +303,11 @@ Statements, screen language, ATL, style properties, image attributes, text tags 
 **v0.6 — translations**
 Translation identifiers computed as Ren'Py does, dialogue and translations linked, untranslated and unused translations reported, generation through the SDK.
 
-**v0.7+**
-Story-flow graph, dialogue statistics.
+**v0.7 — story graph**
+The Ren'Py Story tool window, DOT export, the unreached-label inspection.
+
+**v0.8+**
+Dialogue statistics.
 
 v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.
 

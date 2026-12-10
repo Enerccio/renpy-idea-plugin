@@ -629,6 +629,64 @@ class RenpyIdeUiTest {
     }
 
     @Test
+    fun tc_storyGraphToolWindow() {
+        js(
+            """
+            com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py Story").show();
+            "";
+            """.trimIndent(),
+            edt = true,
+        )
+        val summary = waitFor("story graph", 120_000) {
+            js(
+                """
+                var view = K("com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory").getField("Companion").get(null).view(project);
+                var g = view == null ? null : view.getGraph();
+                var out = "";
+                if (g != null) {
+                    var edges = [];
+                    var it = g.getEdges().iterator();
+                    while (it.hasNext()) {
+                        var e = it.next();
+                        edges.push(e.getFrom().getName() + "->" + e.getTo().getName() + ":" + e.getKind().name() + (e.getCaption() == null ? "" : "[" + e.getCaption() + "]"));
+                    }
+                    var start = g.label("start");
+                    out = "nodes=" + g.getNodes().size() + " startLines=" + (start == null ? -1 : start.getDialogueLines()) + " unreached=" + g.unreached() + " edges=" + edges.sort().join(", ");
+                }
+                out;
+                """.trimIndent(),
+                edt = true,
+            ).takeIf { it.isNotEmpty() }
+        }
+        println("story: $summary")
+        assertTrue(summary, summary.contains("start->rightaway:CHOICE[To ask her right away.]") && summary.contains("start->later:CHOICE[To ask her later.]"))
+        assertTrue(summary, summary.contains("unreached=[]"))
+
+        // Select a label as "Show in Story Graph" does, and save a picture of the graph.
+        // Next to the test project, outside it.
+        val image = projectDir!!.parent.resolve("story.png")
+        val picture = js(
+            """
+            var view = K("com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory").getField("Companion").get(null).view(project);
+            var selected = view.select("marry");
+            var panel = view.getPanel();
+            panel.setZoom(1.0, null);
+            var size = panel.getPreferredSize();
+            panel.setSize(size);
+            var img = new java.awt.image.BufferedImage(size.width, size.height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = img.createGraphics();
+            panel.paint(g);
+            g.dispose();
+            javax.imageio.ImageIO.write(img, "png", new java.io.File("$image"));
+            "selected=" + selected + " size=" + size.width + "x" + size.height;
+            """.trimIndent(),
+            edt = true,
+        )
+        println("story picture: $picture -> $image")
+        assertTrue(picture, picture.startsWith("selected=true"))
+    }
+
+    @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")
         val result = js(
