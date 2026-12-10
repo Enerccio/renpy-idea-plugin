@@ -5,8 +5,9 @@ import com.intellij.psi.tree.IElementType
 
 /**
  * Flat, restartable lexer for highlighting. Every token boundary is a restart point (state 0).
- * Strings may span lines only when triple-quoted. Statement structure (indentation, blocks)
- * is left to the parser, which comes in v0.2.
+ * Strings may span lines, as in Ren'Py (`e "a long\n    line"`); an unterminated one stops at
+ * the next blank line so a quote being typed does not swallow the whole file. Statement
+ * structure (indentation, blocks) is left to [RenpyParser].
  */
 class RenpyLexer : LexerBase() {
     private var buffer: CharSequence = ""
@@ -48,6 +49,11 @@ class RenpyLexer : LexerBase() {
         tokenType = when {
             c.isWhitespace() -> {
                 while (i < endOffset && buffer[i].isWhitespace()) i++
+                RenpyTokenTypes.WHITE_SPACE
+            }
+            // A backslash at the end of a line joins it with the next one.
+            c == '\\' && (at(tokenStart + 1) == '\n' || (at(tokenStart + 1) == '\r' && at(tokenStart + 2) == '\n')) -> {
+                i = if (at(tokenStart + 1) == '\r') tokenStart + 3 else tokenStart + 2
                 RenpyTokenTypes.WHITE_SPACE
             }
             c == '#' -> {
@@ -122,11 +128,18 @@ class RenpyLexer : LexerBase() {
                 ch == '\\' -> i += 2
                 triple && ch == q && at(i + 1) == q && at(i + 2) == q -> return i + 3
                 !triple && ch == q -> return i + 1
-                !triple && ch == '\n' -> return i
+                !triple && ch == '\n' && blankLineFollows(i) -> return i
                 else -> i++
             }
         }
         return endOffset
+    }
+
+    /** True if the line after the newline at [nl] is empty or only whitespace. */
+    private fun blankLineFollows(nl: Int): Boolean {
+        var j = nl + 1
+        while (j < endOffset && (buffer[j] == ' ' || buffer[j] == '\t' || buffer[j] == '\r')) j++
+        return j >= endOffset || buffer[j] == '\n'
     }
 
     private companion object {

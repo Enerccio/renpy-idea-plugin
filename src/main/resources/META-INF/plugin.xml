@@ -9,7 +9,13 @@
       <li>The SDK's bundled Python as the project interpreter</li>
       <li>Run, Lint, Compile and Warp Here run configurations that start the SDK directly</li>
       <li>Clickable Ren'Py tracebacks and lint messages; traceback.txt opens after a crash</li>
-      <li>Syntax highlighting for .rpy and .rpym files</li>
+      <li>Syntax highlighting for .rpy and .rpym files, with names colored by kind</li>
+      <li>Go to declaration, find usages, rename and completion for labels, screens, images
+          (including those from game/images), characters, transforms, transitions and styles,
+          and the engine's built-ins from the SDK's renpy/common</li>
+      <li>Structure view, folding and auto-indent after a colon</li>
+      <li>Inspections for undefined labels, screens and names, and for labels, defaults and
+          defines declared twice</li>
     </ul>
     ]]></description>
 
@@ -27,6 +33,27 @@
         <lang.commenter language="RenPy" implementationClass="com.github.enerccio.renpy.lang.RenpyCommenter"/>
         <lang.braceMatcher language="RenPy" implementationClass="com.github.enerccio.renpy.lang.RenpyBraceMatcher"/>
         <colorSettingsPage implementation="com.github.enerccio.renpy.lang.RenpyColorSettingsPage"/>
+
+        <stubElementTypeHolder class="com.github.enerccio.renpy.psi.RenpyStubTypes"/>
+        <annotator language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyAnnotator"/>
+        <lang.foldingBuilder language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyFoldingBuilder"/>
+        <lang.psiStructureViewFactory language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyStructureViewFactory"/>
+        <enterHandlerDelegate implementation="com.github.enerccio.renpy.editor.RenpyEnterHandler"/>
+        <lang.findUsagesProvider language="RenPy" implementationClass="com.github.enerccio.renpy.resolve.RenpyFindUsagesProvider"/>
+        <additionalLibraryRootsProvider implementation="com.github.enerccio.renpy.index.RenpySdkLibraryProvider"/>
+        <localInspection language="RenPy" shortName="RenpyUndefinedReference" groupName="Ren'Py"
+                         displayName="Undefined label, screen, image or name" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection"/>
+        <localInspection language="RenPy" shortName="RenpyDuplicateDeclaration" groupName="Ren'Py"
+                         displayName="Label, define or default declared twice" enabledByDefault="true" level="ERROR"
+                         implementationClass="com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyLabelIndex"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyScreenIndex"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyImageIndex"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyTransformIndex"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyStyleIndex"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyStoreIndex"/>
+        <stubIndex implementation="com.github.enerccio.renpy.index.RenpyCharacterIndex"/>
 
         <projectConfigurable parentId="language" id="com.github.enerccio.renpy.settings" displayName="Ren'Py"
                              instance="com.github.enerccio.renpy.settings.RenpyConfigurable"/>

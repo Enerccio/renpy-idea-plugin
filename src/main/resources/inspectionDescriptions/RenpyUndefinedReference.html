@@ -1,0 +1,9 @@
+<html><body>
+Reports names that are not declared in the game or in the Ren'Py SDK's <code>renpy/common</code>:
+labels used by <code>jump</code>/<code>call</code>, screens used by <code>call screen</code>, <code>show screen</code> and <code>use</code>,
+images in <code>show</code>/<code>scene</code>/<code>hide</code> (including those Ren'Py defines from files in <code>game/images</code>),
+speaking characters, transforms after <code>at</code> and transitions after <code>with</code>.
+Styles are not checked: Ren'Py creates a style the first time it is used.
+<p>Images, characters, transforms and transitions can also be created from Python, so those are weak warnings,
+and they are only checked when a Ren'Py SDK is selected for the project.</p>
+</body></html>

@@ -2,7 +2,6 @@ package com.github.enerccio.renpy.lang
 
 import com.intellij.psi.TokenType
 import com.intellij.psi.tree.IElementType
-import com.intellij.psi.tree.IFileElementType
 import com.intellij.psi.tree.TokenSet
 
 class RenpyTokenType(debugName: String) : IElementType(debugName, RenpyLanguage) {
@@ -10,8 +9,6 @@ class RenpyTokenType(debugName: String) : IElementType(debugName, RenpyLanguage)
 }
 
 object RenpyTokenTypes {
-    @JvmField val FILE = IFileElementType(RenpyLanguage)
-
     @JvmField val WHITE_SPACE: IElementType = TokenType.WHITE_SPACE
     @JvmField val BAD_CHARACTER: IElementType = TokenType.BAD_CHARACTER
 

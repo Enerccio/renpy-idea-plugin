@@ -1,5 +1,7 @@
 package com.github.enerccio.renpy.settings
 
+import com.github.enerccio.renpy.index.RenpySdkCommon
+
 import com.github.enerccio.renpy.project.RenpyProjectSettings
 import com.github.enerccio.renpy.project.RenpyProjectUtil
 import com.github.enerccio.renpy.sdk.RenpyPythonSdkBridge
@@ -115,9 +117,11 @@ class RenpyConfigurable(private val project: Project) : BoundConfigurable("Ren'P
 
     override fun apply() {
         super.apply()
+        val oldCommon = RenpySdkCommon.dir(project)
         settings.sdkName = sdkName
         settings.gameBase = gameBase
         settings.useSdkPython = useSdkPython
+        RenpySdkCommon.fireChanged(project, oldCommon)
         val sdk = settings.sdk
         if (sdk != null && useSdkPython) {
             try {

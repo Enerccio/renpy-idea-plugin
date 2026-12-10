@@ -1,14 +1,18 @@
 package com.github.enerccio.renpy.sdk
 
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.projectRoots.impl.SdkConfigurationUtil
+import com.intellij.openapi.util.ThrowableComputable
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import com.jetbrains.python.sdk.PythonSdkAdditionalData
 import com.jetbrains.python.sdk.PythonSdkType
 import java.io.IOException
+import java.nio.file.Path
 
 /**
  * Turns a Ren'Py SDK's bundled interpreter into a PyCharm Python SDK, so `renpy.*` and the exact
@@ -19,32 +23,60 @@ object RenpyPythonSdkBridge {
 
     fun find(sdk: RenpySdk): Sdk? = ProjectJdkTable.getInstance().findJdk(pythonSdkName(sdk))
 
-    /** Must be called on the EDT. */
-    fun findOrCreate(sdk: RenpySdk): Sdk {
+    /**
+     * Must be called on the EDT. Creating the SDK runs the interpreter (to read its version and
+     * paths) and the extra paths need file-system lookups, so that work runs under a modal
+     * progress off the EDT; only registration happens on it.
+     */
+    fun findOrCreate(sdk: RenpySdk, project: Project? = null): Sdk {
         ApplicationManager.getApplication().assertIsDispatchThread()
-        find(sdk)?.let { return it }
-        val fs = LocalFileSystem.getInstance()
-        val python = fs.refreshAndFindFileByNioFile(sdk.python)
-            ?: throw IOException("Bundled Python not found: ${sdk.python}")
-        val home = fs.refreshAndFindFileByNioFile(sdk.home)
-            ?: throw IOException("SDK folder not found: ${sdk.home}")
+        val existing = find(sdk)
+        if (existing != null && hasAddedPaths(existing, sdk)) return existing
+        val (python, paths) = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+            ThrowableComputable<Pair<Sdk, Set<VirtualFile>>, IOException> {
+                (existing ?: createDetached(sdk)) to addedPaths(sdk)
+            },
+            "Setting Up Ren'Py's Bundled Python", false, project,
+        )
+        // Attach the extra paths only now: their file pointers then belong to a real SDK and are
+        // disposed with it.
+        val modificator = python.sdkModificator
+        (modificator.sdkAdditionalData as? PythonSdkAdditionalData)?.setAddedPathsFromVirtualFiles(paths)
+        ApplicationManager.getApplication().runWriteAction { modificator.commitChanges() }
+        if (existing == null) SdkConfigurationUtil.addSdk(python)
+        return python
+    }
 
-        val created = SdkConfigurationUtil.setupSdk(
+    /**
+     * The SDK folder (so `import renpy` resolves) and the skeleton generator shim (so PyCharm's
+     * skeleton generator can run on Ren'Py's Python, see [RenpyGeneratorShim]). Not on the EDT.
+     */
+    private fun addedPaths(sdk: RenpySdk): Set<VirtualFile> {
+        val home = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(sdk.home)
+            ?: throw IOException("SDK folder not found: ${sdk.home}")
+        return setOfNotNull(home, RenpyGeneratorShim.ensure())
+    }
+
+    /** Whether [python] already has both extra paths (Python SDKs made by v0.1 lack the shim). Cheap. */
+    private fun hasAddedPaths(python: Sdk, sdk: RenpySdk): Boolean {
+        val data = python.sdkAdditionalData as? PythonSdkAdditionalData ?: return false
+        val have = data.addedPathFiles.map { Path.of(it.path) }.toSet()
+        return have == setOf(sdk.home, RenpyGeneratorShim.dir) && RenpyGeneratorShim.isCurrent()
+    }
+
+    /** Builds the Python SDK without registering it. Slow: runs the interpreter. Not on the EDT. */
+    private fun createDetached(sdk: RenpySdk): Sdk {
+        val python = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(sdk.python)
+            ?: throw IOException("Bundled Python not found: ${sdk.python}")
+        return SdkConfigurationUtil.setupSdk(
             ProjectJdkTable.getInstance().allJdks, python, PythonSdkType.getInstance(), PythonSdkAdditionalData(),
             pythonSdkName(sdk),
         )
-        // Only now attach the SDK folder (so `import renpy` resolves): its file pointer then
-        // belongs to a real SDK and is disposed with it.
-        val modificator = created.sdkModificator
-        (modificator.sdkAdditionalData as? PythonSdkAdditionalData)?.setAddedPathsFromVirtualFiles(setOf(home))
-        ApplicationManager.getApplication().runWriteAction { modificator.commitChanges() }
-        SdkConfigurationUtil.addSdk(created)
-        return created
     }
 
     /** Makes the SDK's Python the project interpreter. Must be called on the EDT. */
     fun applyToProject(project: Project, sdk: RenpySdk): Sdk {
-        val python = findOrCreate(sdk)
+        val python = findOrCreate(sdk, project)
         SdkConfigurationUtil.setDirectoryProjectSdk(project, python)
         return python
     }

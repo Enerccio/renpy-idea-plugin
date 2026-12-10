@@ -78,11 +78,29 @@ class RenpyIdeUiTest {
                 }
             }
             robot = RemoteRobot(robotUrl)
+            // The project model is reloaded from the project files a few seconds after opening;
+            // settings changed before that are lost, so wait for it before any test changes them.
+            waitFor("project files loaded", 300_000) {
+                js(
+                    """
+                    var ps = com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects();
+                    if (ps.length > 0 && java.lang.System.getProperty("renpy.ui.jpsLoaded") == null) {
+                        java.lang.System.setProperty("renpy.ui.jpsLoaded", "pending");
+                        com.intellij.workspaceModel.ide.JpsProjectLoadingManager.Companion.getInstance(ps[0]).jpsProjectLoaded(
+                            new java.lang.Runnable({ run: function () { java.lang.System.setProperty("renpy.ui.jpsLoaded", "yes"); } }));
+                    }
+                    String(java.lang.System.getProperty("renpy.ui.jpsLoaded"));
+                    """.trimIndent(),
+                ).takeIf { it == "yes" }
+            }
             waitFor("project open and indexed", 300_000) {
                 js(
                     """
                     var ps = com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects();
-                    (ps.length > 0 && ps[0].isInitialized() && !com.intellij.openapi.project.DumbService.isDumb(ps[0])) ? "ready" : "";
+                    // Startup activities done: by then PyCharm has loaded its saved SDK table, which
+                    // would otherwise replace an SDK added before it.
+                    (ps.length > 0 && ps[0].isInitialized() && !com.intellij.openapi.project.DumbService.isDumb(ps[0])
+                        && com.intellij.ide.startup.StartupManagerEx.getInstanceEx(ps[0]).postStartupActivityPassed()) ? "ready" : "";
                     """.trimIndent(),
                 ).takeIf { it == "ready" }
             }
@@ -97,8 +115,12 @@ class RenpyIdeUiTest {
     @Test
     fun t1_settingsPageSelectsSdkAndBundledPython() {
         // Register the SDK, then use the real settings page: pick the SDK in its combo box and Apply.
+        // Runs on the EDT the way the Settings dialog does (invokeAndWait with a non-modal state);
+        // the robot's own EDT calls run in a context where model changes are not allowed.
         val result = js(
             """
+            var holder = [""];
+            app.invokeAndWait(new java.lang.Runnable({ run: function () {
             var registry = app.getService(K("com.github.enerccio.renpy.sdk.RenpySdkRegistry"));
             var sdk = registry.add(new java.io.File("${sdkHome}").toPath(), false);
             // Start from "no SDK selected", so the run is repeatable against the same IDE.
@@ -117,9 +139,10 @@ class RenpyIdeUiTest {
             configurable.apply();
             configurable.disposeUIResources();
             var settings = project.getService(K("com.github.enerccio.renpy.project.RenpyProjectSettings"));
-            "picked=" + (picked != null) + ";modified=" + modified + ";sdkName=" + settings.getSdkName();
+            holder[0] = "picked=" + (picked != null) + ";modified=" + modified + ";sdkName=" + settings.getSdkName();
+            }}), com.intellij.openapi.application.ModalityState.nonModal());
+            holder[0];
             """.trimIndent(),
-            edt = true,
         )
         println("settings page: $result")
         assertTrue(result, result.contains("picked=true"))
@@ -225,6 +248,98 @@ class RenpyIdeUiTest {
         assertFalse("no traceback.txt", Files.exists(projectDir!!.resolve("traceback.txt")))
 
         stopAll()
+    }
+
+    /**
+     * With the SDK selected (t1), the SDK's renpy/common is indexed, and the game's whole script
+     * passes both inspections: no undefined names and no duplicates. Also checks a few
+     * resolutions into the game and into the SDK.
+     */
+    @Test
+    fun t5_gameScriptResolvesWithoutProblems() {
+        val result = waitFor("inspections over the game", 240_000) {
+            js(
+                """
+                var out = "";
+                if (!com.intellij.openapi.project.DumbService.isDumb(project)) {
+                    // Inspections must run under a progress indicator.
+                    out = com.intellij.openapi.progress.ProgressManager.getInstance().runProcess(new com.intellij.openapi.util.Computable({ compute: function () {
+                      return com.intellij.openapi.application.ReadAction.compute(function () {
+                        var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game");
+                        var files = [];
+                        com.intellij.openapi.vfs.VfsUtilCore.iterateChildrenRecursively(base, null, function (f) {
+                            if (!f.isDirectory() && (f.getExtension() == "rpy")) files.push(f);
+                            return true;
+                        });
+                        var refClass = K("com.github.enerccio.renpy.psi.RenpyReferenceElement");
+                        var resolver = K("com.github.enerccio.renpy.resolve.RenpyResolver").getField("INSTANCE").get(null);
+                        var tools = [K("com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection").newInstance(),
+                                     K("com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection").newInstance()];
+                        var im = com.intellij.codeInspection.InspectionManager.getInstance(project);
+                        var problems = [], refs = 0, samples = {};
+                        for (var i = 0; i < files.length; i++) {
+                            var psi = com.intellij.psi.PsiManager.getInstance(project).findFile(files[i]);
+                            var all = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(psi, refClass).toArray();
+                            refs += all.length;
+                            for (var j = 0; j < all.length; j++) {
+                                var key = all[j].getKind() + ":" + all[j].getRefName();
+                                if (samples[key] === undefined) {
+                                    var targets = resolver.resolve(all[j]);
+                                    samples[key] = targets.isEmpty() ? "-" : String(targets.get(0).getContainingFile().getVirtualFile().getPath()).replace("${sdkHome}", "SDK").replace("${projectDir}", "GAME");
+                                }
+                            }
+                            for (var t = 0; t < tools.length; t++) {
+                                var ps = tools[t].processFile(psi, im);
+                                for (var p = 0; p < ps.size(); p++) problems.push(files[i].getName() + ":" + (ps.get(p).getLineNumber() + 1) + " " + ps.get(p).getDescriptionTemplate());
+                            }
+                        }
+                        var picks = ["TRANSITION:dissolve", "CHARACTER:s", "LABEL:rightaway", "IMAGE:sylvie green smile", "IMAGE:bg meadow"];
+                        var shown = picks.map(function (k) { return k + "=" + samples[k]; }).join(", ");
+                        return "files=" + files.length + "; refs=" + refs + "; problems=[" + problems.join(" | ") + "]; " + shown;
+                      });
+                    }}), new com.intellij.openapi.progress.EmptyProgressIndicator());
+                }
+                out;
+                """.trimIndent(),
+            ).takeIf { it.isNotEmpty() }
+        }
+        println("game script check: $result")
+        assertTrue(result, result.contains("problems=[]"))
+        assertTrue(result, result.contains("TRANSITION:dissolve=SDK/renpy/common/"))
+        assertTrue(result, result.contains("CHARACTER:s=GAME/game/script.rpy"))
+        assertTrue(result, result.contains("IMAGE:sylvie green smile=GAME/game/images/sylvie green smile.png"))
+    }
+
+    /**
+     * PyCharm's skeleton generator runs on Ren'Py's Python thanks to the shim the plugin adds to
+     * the interpreter's paths: skeletons appear for Ren'Py's compiled modules (`_renpy`).
+     */
+    @Test
+    fun t6_skeletonsGenerateForBundledPython() {
+        val result = waitFor("skeletons for _renpy", 480_000) {
+            js(
+                """
+                var s = com.intellij.openapi.roots.ProjectRootManager.getInstance(project).getProjectSdk();
+                if (s == null) throw "no project SDK";
+                var data = s.getSdkAdditionalData();
+                var paths = [];
+                var it = data.getAddedPathFiles().iterator();
+                while (it.hasNext()) paths.push(String(it.next().getPath()));
+                var skelPath = K("com.jetbrains.python.sdk.legacy.PythonSdkUtil")
+                    .getMethod("getSkeletonsPath", com.intellij.openapi.projectRoots.Sdk).invoke(null, s);
+                var skel = new java.io.File(skelPath, "_renpy.py");
+                // Reflection returns a java.lang.Boolean, which is always truthy in JS: compare its text.
+                var generating = String(K("com.jetbrains.python.sdk.skeletons.PySkeletonRefresher")
+                    .getMethod("isGeneratingSkeletons").invoke(null)) == "true";
+                var renpyStub = new java.io.File(skelPath, "renpy").exists();
+                (!generating && skel.isFile()) ? ("paths=" + paths.join(",") + "; skeleton=" + skel.getPath() + "; renpyStub=" + renpyStub) : "";
+                """.trimIndent(),
+            ).takeIf { it.isNotEmpty() }
+        }
+        println("skeletons: $result")
+        assertTrue(result, result.contains("generator-shim"))
+        // A skeleton `renpy` package would hide the real one (see the shim): none is made.
+        assertTrue(result, result.endsWith("renpyStub=false"))
     }
 
     /** Presses Stop on everything (destroyProcess, as the Stop button does) and checks the game is gone. */

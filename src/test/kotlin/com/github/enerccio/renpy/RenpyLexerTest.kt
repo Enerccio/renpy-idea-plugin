@@ -29,8 +29,9 @@ class RenpyLexerTest : BasePlatformTestCase() {
     }
 
     fun testStringsAreRestartableAndBounded() {
-        // Unterminated single-line strings stop at the line end; triple quotes span lines.
-        assertEquals(listOf("STRING" to "\"open", "IDENTIFIER" to "next"), lex("\"open\nnext"))
+        // Strings span lines; an unterminated one stops at a blank line.
+        assertEquals(listOf("STRING" to "\"two\n  lines\""), lex("\"two\n  lines\""))
+        assertEquals(listOf("STRING" to "\"open\nmore", "IDENTIFIER" to "next"), lex("\"open\nmore\n\nnext"))
         assertEquals(listOf("STRING" to "\"\"\"a\n\"b\"\n\"\"\"", "IDENTIFIER" to "z"), lex("\"\"\"a\n\"b\"\n\"\"\" z"))
         assertEquals(listOf("STRING" to "r'\\d+'", "STRING" to "f\"{x}\""), lex("r'\\d+' f\"{x}\""))
         assertEquals(listOf("STRING" to "'it\\'s'"), lex("'it\\'s'"))

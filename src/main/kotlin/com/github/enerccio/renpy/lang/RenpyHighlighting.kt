@@ -32,6 +32,16 @@ object RenpyColors {
     val BRACES = createTextAttributesKey("RENPY_BRACES", Default.PARENTHESES)
     val DOLLAR = createTextAttributesKey("RENPY_DOLLAR", Default.METADATA)
     val BAD_CHARACTER = createTextAttributesKey("RENPY_BAD_CHARACTER", HighlighterColors.BAD_CHARACTER)
+
+    // Semantic (annotator) colors
+    val LABEL_DECLARATION = createTextAttributesKey("RENPY_LABEL_DECLARATION", Default.FUNCTION_DECLARATION)
+    val LABEL_REFERENCE = createTextAttributesKey("RENPY_LABEL_REFERENCE", Default.FUNCTION_CALL)
+    val SCREEN_NAME = createTextAttributesKey("RENPY_SCREEN_NAME", Default.CLASS_NAME)
+    val IMAGE_NAME = createTextAttributesKey("RENPY_IMAGE_NAME", Default.STATIC_FIELD)
+    val CHARACTER = createTextAttributesKey("RENPY_CHARACTER", Default.INSTANCE_FIELD)
+    val TRANSFORM_NAME = createTextAttributesKey("RENPY_TRANSFORM_NAME", Default.STATIC_METHOD)
+    val STYLE_NAME = createTextAttributesKey("RENPY_STYLE_NAME", Default.METADATA)
+    val STORE_NAME = createTextAttributesKey("RENPY_STORE_NAME", Default.GLOBAL_VARIABLE)
 }
 
 class RenpySyntaxHighlighter : SyntaxHighlighterBase() {
@@ -85,7 +95,16 @@ class RenpyBraceMatcher : PairedBraceMatcher {
 class RenpyColorSettingsPage : ColorSettingsPage {
     override fun getIcon(): Icon = RenpyIcons.RENPY
     override fun getHighlighter(): SyntaxHighlighter = RenpySyntaxHighlighter()
-    override fun getAdditionalHighlightingTagToDescriptorMap(): Map<String, TextAttributesKey>? = null
+    override fun getAdditionalHighlightingTagToDescriptorMap(): Map<String, TextAttributesKey> = mapOf(
+        "label" to RenpyColors.LABEL_DECLARATION,
+        "jump" to RenpyColors.LABEL_REFERENCE,
+        "screen" to RenpyColors.SCREEN_NAME,
+        "image" to RenpyColors.IMAGE_NAME,
+        "who" to RenpyColors.CHARACTER,
+        "transform" to RenpyColors.TRANSFORM_NAME,
+        "style" to RenpyColors.STYLE_NAME,
+        "store" to RenpyColors.STORE_NAME,
+    )
     override fun getColorDescriptors(): Array<ColorDescriptor> = ColorDescriptor.EMPTY_ARRAY
     override fun getDisplayName(): String = "Ren'Py"
 
@@ -100,21 +119,33 @@ class RenpyColorSettingsPage : ColorSettingsPage {
         AttributesDescriptor("Braces", RenpyColors.BRACES),
         AttributesDescriptor("Python line marker ($)", RenpyColors.DOLLAR),
         AttributesDescriptor("Bad character", RenpyColors.BAD_CHARACTER),
+        AttributesDescriptor("Names//Label declaration", RenpyColors.LABEL_DECLARATION),
+        AttributesDescriptor("Names//Label reference", RenpyColors.LABEL_REFERENCE),
+        AttributesDescriptor("Names//Screen", RenpyColors.SCREEN_NAME),
+        AttributesDescriptor("Names//Image", RenpyColors.IMAGE_NAME),
+        AttributesDescriptor("Names//Character", RenpyColors.CHARACTER),
+        AttributesDescriptor("Names//Transform or transition", RenpyColors.TRANSFORM_NAME),
+        AttributesDescriptor("Names//Style", RenpyColors.STYLE_NAME),
+        AttributesDescriptor("Names//Define, default and store variable", RenpyColors.STORE_NAME),
     )
 
     override fun getDemoText(): String = """
         # The game starts here.
-        define e = Character("Eileen", color="#c8ffc8")
-        default affection = 0
+        define <store>e</store> = Character("Eileen", color="#c8ffc8")
+        default <store>affection</store> = 0
+        image <image>eileen happy</image> = "eileen_happy.png"
+        style <style>big</style> is <style>default</style>:
+            size 40
 
-        label start:
-            scene bg room with dissolve
-            show eileen happy at left
-            e "You've created a new Ren'Py game."
+        label <label>start</label>:
+            scene <image>bg room</image> with <transform>dissolve</transform>
+            show <image>eileen happy</image> at <transform>left</transform>
+            <who>e</who> "You've created a new Ren'Py game."
+            call screen <screen>hud</screen>
             menu:
                 "Say hello":
                     $ affection += 1
-                    jump hello
+                    jump <jump>hello</jump>
             return
 
         init python:
