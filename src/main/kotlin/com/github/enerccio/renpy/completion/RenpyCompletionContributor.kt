@@ -50,6 +50,15 @@ class RenpyCompletionContributor : CompletionContributor() {
         while (firstChar < text.length && (text[firstChar] == ' ' || text[firstChar] == '\t')) firstChar++
         val atLineStart = position.textRange.startOffset == firstChar
 
+        // `translate fr<caret>`: the languages the game already has translations for.
+        if (Regex("""^translate\s+[A-Za-z_0-9]*$""").matches(text.subSequence(firstChar, offset))) {
+            com.github.enerccio.renpy.translation.RenpyTranslations.languages(project).forEach {
+                result.addElement(LookupElementBuilder.create(it).withIcon(AllIcons.Nodes.ResourceBundle).withTypeText("language").withInsertHandler(AddSpaceInsertHandler.INSTANCE))
+            }
+            result.stopHere()
+            return
+        }
+
         val ref = PsiTreeUtil.getParentOfType(position, RenpyReferenceElement::class.java, false)
         if (ref != null && ref.kind == RenpyRefKind.IMAGE) {
             completeImageAttributes(ref, offset, project, result)

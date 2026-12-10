@@ -25,6 +25,9 @@
       <li>New Project: a Ren'Py game made by the selected SDK's own template, with resolution and colours</li>
       <li>Ren'Py Debug Server: debug games started from the Ren'Py launcher, a terminal or a build</li>
       <li>Distribute: build the game's packages from a run configuration</li>
+      <li>Translations: dialogue and its translate blocks linked both ways, dialogue missing a
+          language and translations of dialogue that no longer exists reported, and translations
+          generated with the SDK's own translate command (Tools menu)</li>
     </ul>
     ]]></description>
 
@@ -58,6 +61,14 @@
         <localInspection language="RenPy" shortName="RenpyDuplicateDeclaration" groupName="Ren'Py"
                          displayName="Label, define or default declared twice" enabledByDefault="true" level="ERROR"
                          implementationClass="com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection"/>
+        <localInspection language="RenPy" shortName="RenpyUntranslatedDialogue" groupName="Ren'Py"
+                         displayName="Dialogue not translated" enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.github.enerccio.renpy.translation.RenpyUntranslatedDialogueInspection"/>
+        <localInspection language="RenPy" shortName="RenpyStaleTranslation" groupName="Ren'Py"
+                         displayName="Translation of dialogue that no longer exists" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.translation.RenpyStaleTranslationInspection"/>
+        <codeInsight.lineMarkerProvider language="RenPy" implementationClass="com.github.enerccio.renpy.translation.RenpyTranslationLineMarkerProvider"/>
+        <fileBasedIndex implementation="com.github.enerccio.renpy.translation.RenpyTranslationIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyLabelIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyScreenIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyImageIndex"/>
@@ -90,6 +101,9 @@
     <actions>
         <action id="Renpy.WarpHere" class="com.github.enerccio.renpy.run.RenpyWarpHereAction">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="Renpy.GenerateTranslations" class="com.github.enerccio.renpy.translation.RenpyGenerateTranslationsAction">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>

@@ -119,6 +119,36 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         )
     }
 
+    /**
+     * Ren'Py's own `translate` command, run on a copy of The Question, writes a block for every
+     * dialogue line, under exactly the identifiers the plugin computes for them.
+     */
+    fun testGeneratedTranslationsUseTheComputedIdentifiers() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        val copy = java.nio.file.Files.createTempDirectory("renpy-tl")
+        try {
+            val source = sdk.home.resolve("the_question/game").toFile()
+            val game = copy.resolve("game").toFile()
+            source.listFiles()!!.filter { it.extension == "rpy" || it.name == "gui" || it.name == "images" }
+                .forEach { it.copyRecursively(java.io.File(game, it.name)) }
+            val base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(copy)!!
+            val cmd = com.github.enerccio.renpy.translation.RenpyTranslationGenerator.commandLine(
+                project, base, com.github.enerccio.renpy.translation.RenpyTranslateOptions("testlang"),
+            )!!
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            assertEquals(output.stderr + output.stdout, 0, output.exitCode)
+            val generated = java.io.File(game, "tl/testlang/script.rpy").readText()
+            val translated = Regex("""(?m)^translate testlang (\w+):""").findAll(generated).map { it.groupValues[1] }.toSet() - "strings"
+            val script = myFixture.configureByText("script.rpy", java.io.File(game, "script.rpy").readText())
+            val ids = com.github.enerccio.renpy.translation.RenpyTranslationIds.ids(script).values.toSet()
+            assertTrue("${ids.size} ids", ids.size > 50)
+            assertEquals(translated, ids)
+        } finally {
+            copy.toFile().deleteRecursively()
+        }
+    }
+
     // RenpyPythonSdkBridge is not covered here: in unit tests PyCharm cannot locate its Python
     // helpers ("python-ce/lib/modules should be lib directory"), so no interpreter can be
     // introspected. It is checked in a sandbox IDE (./gradlew runIde) instead.

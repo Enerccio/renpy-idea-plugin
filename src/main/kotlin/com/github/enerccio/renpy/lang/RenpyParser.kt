@@ -239,7 +239,12 @@ class RenpyParser : PsiParser {
             "camera" -> keywordBlock(indent, E.GENERIC, Ctx.ATL)
             // `e "Hello"` / `e happy "Hello"`: the speaker is a plain name, never a statement keyword
             // (so `play music "x.ogg"` and `voice "x.ogg"` stay generic statements).
-            else -> if (at(T.IDENTIFIER) && lineHasString()) parseSay(indent, withWho = true) else parseGeneric(indent, Ctx.GENERIC)
+            // Ren'Py's test language has statements of its own (`click "Start"` is not dialogue).
+            "testcase", "testsuite" -> parseGeneric(indent, Ctx.GENERIC)
+            // Any other statement's block (a creator-defined statement such as the tutorial's
+            // `example:`, registered with block="script") is read as script: dialogue and labels
+            // in it are real.
+            else -> if (at(T.IDENTIFIER) && lineHasString()) parseSay(indent, withWho = true) else parseGeneric(indent, Ctx.SCRIPT)
         }
     }
 

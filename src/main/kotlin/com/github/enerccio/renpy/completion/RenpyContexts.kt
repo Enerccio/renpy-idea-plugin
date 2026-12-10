@@ -49,7 +49,11 @@ object RenpyContexts {
                     else RenpyContext.SCREEN
                 }
                 RenpyContext.ATL, RenpyContext.STYLE -> outer
-                RenpyContext.SCRIPT -> if (firstWord(owner) == "camera") RenpyContext.ATL else RenpyContext.GENERIC
+                RenpyContext.SCRIPT -> when (firstWord(owner)) {
+                    "camera" -> RenpyContext.ATL
+                    "testcase", "testsuite" -> RenpyContext.GENERIC
+                    else -> RenpyContext.SCRIPT
+                }
                 else -> RenpyContext.GENERIC
             }
         }

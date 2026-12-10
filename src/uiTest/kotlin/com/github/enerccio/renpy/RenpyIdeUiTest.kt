@@ -562,6 +562,73 @@ class RenpyIdeUiTest {
     }
 
     @Test
+    fun tb_translationsLinkAndGenerate() {
+        // The Question ships translations: every dialogue line of script.rpy has one per language.
+        val report = js(
+            """
+            var holder = [""];
+            app.runReadAction(new java.lang.Runnable({ run: function () {
+                var tr = K("com.github.enerccio.renpy.translation.RenpyTranslations").getField("INSTANCE").get(null);
+                var ids = K("com.github.enerccio.renpy.translation.RenpyTranslationIds").getField("INSTANCE").get(null);
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/script.rpy");
+                var psi = com.intellij.psi.PsiManager.getInstance(project).findFile(vf);
+                var languages = tr.languages(project);
+                var all = ids.ids(psi).values().toArray();
+                var missing = 0;
+                for (var i = 0; i < all.length; i++) {
+                    var have = new java.util.HashSet();
+                    var list = tr.translations(project, all[i]);
+                    for (var j = 0; j < list.size(); j++) have.add(list.get(j).getLanguage());
+                    if (!have.containsAll(languages)) missing++;
+                }
+                var source = tr.source(project, "start_915cb944");
+                holder[0] = "languages=" + languages + " lines=" + all.length + " untranslated=" + missing +
+                    " source=" + (source == null ? null : source.getText().substring(0, 20));
+            } }));
+            holder[0];
+            """.trimIndent(),
+        )
+        println("translations: $report")
+        assertTrue(report, report.contains("french") && report.contains("untranslated=0") && report.contains("source=\"It's only when"))
+
+        // Generate a new language with the SDK, as the Tools menu action does.
+        val tl = projectDir!!.resolve("game/tl/testlang")
+        try {
+            js(
+                """
+                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}");
+                var gen = K("com.github.enerccio.renpy.translation.RenpyTranslationGenerator").getField("INSTANCE").get(null);
+                var options = K("com.github.enerccio.renpy.translation.RenpyTranslateOptions").getConstructor(java.lang.String, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE).newInstance("testlang", true, false);
+                gen.generate(project, base, options);
+                "";
+                """.trimIndent(),
+                edt = true,
+            )
+            val seen = waitFor("testlang in the index", 300_000) {
+                js(
+                    """
+                    var holder = [""];
+                    app.runReadAction(new java.lang.Runnable({ run: function () {
+                        if (com.intellij.openapi.project.DumbService.isDumb(project)) return;
+                        var tr = K("com.github.enerccio.renpy.translation.RenpyTranslations").getField("INSTANCE").get(null);
+                        var list = tr.translations(project, "start_915cb944");
+                        var langs = [];
+                        for (var j = 0; j < list.size(); j++) langs.push(list.get(j).getLanguage());
+                        holder[0] = String(langs);
+                    } }));
+                    holder[0];
+                    """.trimIndent(),
+                ).takeIf { it.contains("testlang") }
+            }
+            println("start_915cb944 translated into: $seen")
+            assertTrue(java.nio.file.Files.isRegularFile(tl.resolve("script.rpy")))
+        } finally {
+            tl.toFile().deleteRecursively()
+            js("com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath(\"${projectDir}/game\").refresh(false, true); \"\";")
+        }
+    }
+
+    @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")
         val result = js(

@@ -130,6 +130,15 @@ Rename covers labels, screens, characters, transforms and styles, including the 
   - missing translations → weak warning
   - results of a background `lint` run → opt-in external annotator
 
+### 4.7 Translations (v0.6)
+
+- **Identifiers.** Ren'Py finds a line's translation by an identifier such as `start_915cb944`: the md5 of the say statement's canonical code (`Say.get_code()`: speaker, attributes, the string after `Lexer.string()` and `encode_say_string`, `nointeract`, `id`, arguments, `with`), prefixed by the last label. `RenpyTranslationIds` mirrors `renpy.translation.Restructurer`: statement lists walked in order with nested blocks first, `voice` and `nvl clear` waiting for the next say, a menu's say line with a speaker parsed as `nointeract` (a narrator line is the menu's caption, a string), `menu name:` acting as a label, hidden and `_` labels keeping the current label, `_1` suffixes for repeats and explicit `id` clauses taken first. It is checked against Ren'Py itself: running the SDK's `translate` command on The Question produces exactly the computed identifiers, and all 894 identifiers of the sample games' current translation files (The Question in French, the tutorial in piglatin) are found.
+- **Index.** `RenpyTranslationIndex` (file-based, from text) maps identifiers to `translate <language> <id>:` blocks and lists languages. Dialogue gets a gutter icon to its translations, a translation block one back to its line.
+- **Inspections.** Dialogue missing one of the project's languages (weak warning, only once translations exist; quick fix: generate). A translation whose identifier no dialogue has, which Ren'Py ignores (quick fix: remove it with its comment).
+- **Generation.** Tools | Generate Ren'Py Translations runs `<sdk renpy> <game base> translate <language> [--empty] [--strings-only]`, as the launcher does, and refreshes `game/tl`.
+- **Parsing.** A block of a statement the parser does not know (a creator-defined statement such as the tutorial's `example:`, registered with `block="script"`) is read as script, so its labels and dialogue count; `testcase`/`testsuite` blocks keep their own language.
+- Not yet: `translate strings` (menu choices, `_()`), and `translate python`/`style` blocks beyond parsing.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model
@@ -284,8 +293,11 @@ New-project wizard (5.5), Ren'Py Debug Server and attach (6.5), Distribute as a 
 **v0.5 — completion**
 Statements, screen language, ATL, style properties, image attributes, text tags and `[variables]` from a vocabulary listed from the SDK; Python in `define`/`default` values, with their types.
 
-**v0.6+**
-Translations, story-flow graph, dialogue statistics.
+**v0.6 — translations**
+Translation identifiers computed as Ren'Py does, dialogue and translations linked, untranslated and unused translations reported, generation through the SDK.
+
+**v0.7+**
+Story-flow graph, dialogue statistics.
 
 v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.
 
