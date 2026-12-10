@@ -32,6 +32,7 @@ class RenpyIdeUiTest {
         private lateinit var robot: RemoteRobot
 
         private const val PLUGIN_ID = "com.github.enerccio.renpy"
+        private const val GUI_INIT_LINE = 12 // `gui.init(1280, 720)` in an `init python` block of gui.rpy
         private const val WARP_LINE = 110 // `m "It's a kind of videogame..."` in The Question's script.rpy
 
         /** Helpers available to every script: our plugin's classes and the open project. */
@@ -340,6 +341,70 @@ class RenpyIdeUiTest {
         assertTrue(result, result.contains("generator-shim"))
         // A skeleton `renpy` package would hide the real one (see the shim): none is made.
         assertTrue(result, result.endsWith("renpyStub=false"))
+    }
+
+    @Test
+    fun t7_debugStopsOnPythonAndStatementBreakpoints() {
+        // A Python breakpoint in an init block of gui.rpy (hit during startup, right after the hook
+        // connects) and a statement breakpoint on the say line the game is warped to.
+        js(
+            """
+            var util = com.intellij.xdebugger.XDebuggerUtil.getInstance();
+            var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+            var lfs = com.intellij.openapi.vfs.LocalFileSystem.getInstance();
+            app.runWriteAction(new java.lang.Runnable({ run: function () {
+                var all = bm.getAllBreakpoints();
+                for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyPythonBreakpointType")),
+                    lfs.refreshAndFindFileByPath("${projectDir}/game/gui.rpy").getUrl(), ${GUI_INIT_LINE - 1}, null);
+                bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyStatementBreakpointType")),
+                    lfs.refreshAndFindFileByPath("${projectDir}/game/script.rpy").getUrl(), ${WARP_LINE - 1}, null);
+            } }));
+            var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
+            var rm = com.intellij.execution.RunManager.getInstance(project);
+            var settings = rm.createConfiguration("UI test: debug", type.getFactory());
+            settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
+            settings.getConfiguration().setWarp("game/script.rpy:$WARP_LINE");
+            rm.addConfiguration(settings);
+            com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
+            "ok";
+            """.trimIndent(),
+            edt = true,
+        )
+        val first = waitForStop("Python breakpoint in gui.rpy")
+        assertEquals("gui.rpy:$GUI_INIT_LINE", first)
+        js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
+
+        val second = waitForStop("statement breakpoint in script.rpy")
+        assertEquals("script.rpy:$WARP_LINE", second)
+        val statement = js(
+            """
+            var s = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession();
+            var p = s.getDebugProcess();
+            String(p.evaluate("renpy_statement", false, false).getValue()) + " | " + String(p.evaluate("book", false, false).getValue());
+            """.trimIndent(),
+        )
+        println("statement stop: $statement")
+        assertTrue(statement, statement.startsWith("say game/script.rpy:$WARP_LINE"))
+        // `book` is a `default` of the game: the store is the frame's globals.
+        assertTrue(statement, statement.endsWith("| False"))
+
+        js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stop(); "ok";""", edt = true)
+        waitFor("game process gone", 30_000) { gameProcesses().isEmpty().takeIf { it } }
+        // Nothing of the debugger was written into the game.
+        val leftovers = Files.walk(projectDir!!.resolve("game")).use { s -> s.filter { it.fileName.toString().contains("ide_debug") }.toList() }
+        assertEquals(emptyList<Path>(), leftovers)
+    }
+
+    /** Waits for the current debug session to suspend and returns `file:line` (1-based) of the stop. */
+    private fun waitForStop(what: String): String = waitFor(what, 180_000) {
+        js(
+            """
+            var s = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession();
+            var pos = s == null ? null : s.getCurrentPosition();
+            (s != null && s.isSuspended() && pos != null) ? (pos.getFile().getName() + ":" + (pos.getLine() + 1)) : "";
+            """.trimIndent(),
+        ).takeIf { it.isNotEmpty() }
     }
 
     /** Presses Stop on everything (destroyProcess, as the Stop button does) and checks the game is gone. */

@@ -38,6 +38,10 @@ if "unittest" not in _sys.modules and not _has_real_unittest():
 
 
 
+def _is_renpy(name):
+    return name == "renpy" or name.startswith("renpy.")
+
+
 def _skip_renpy_skeletons():
     # This module is first imported while the generator handles its first module, so
     # generator3.core is loaded; patching the class affects every module after that one.
@@ -49,12 +53,25 @@ def _skip_renpy_skeletons():
         return
 
     def reuse_or_generate_skeleton(self, mod_name, *args, **kwargs):
-        if mod_name == "renpy" or mod_name.startswith("renpy."):
+        if _is_renpy(mod_name):
             return status.FAILED
         return original(self, mod_name, *args, **kwargs)
 
     reuse_or_generate_skeleton._renpy_shim = True
     generator.reuse_or_generate_skeleton = reuse_or_generate_skeleton
+
+    # The module being handled when this shim is first imported already went past the method
+    # above; its worker (forked after this point) writes skeletons through redo_module, which it
+    # looks up by name, so skipping there covers that module too, and nothing reaches the cache.
+    original_redo = getattr(core, "redo_module", None)
+    if original_redo is not None and not getattr(original_redo, "_renpy_shim", False):
+        def redo_module(module_name, *args, **kwargs):
+            if _is_renpy(module_name):
+                return None
+            return original_redo(module_name, *args, **kwargs)
+
+        redo_module._renpy_shim = True
+        core.redo_module = redo_module
 
 
 _skip_renpy_skeletons()

@@ -24,6 +24,9 @@ import java.nio.file.Path
 class RenpyRunState(private val configuration: RenpyRunConfiguration, environment: ExecutionEnvironment) :
     CommandLineState(environment) {
 
+    /** Extra environment for a debug run (see [com.github.enerccio.renpy.debug.RenpyDebugRunner]). */
+    var debugEnvironment: Map<String, String> = emptyMap()
+
     fun buildCommandLine(): GeneralCommandLine {
         val sdk = RenpyProjectSettings.getInstance(configuration.project).sdk
             ?: throw ExecutionException("No Ren'Py SDK is selected for this project")
@@ -35,6 +38,11 @@ class RenpyRunState(private val configuration: RenpyRunConfiguration, environmen
             .withEnvironment("PYTHONUNBUFFERED", "1")
         configuration.warp?.takeIf { configuration.command == RenpyCommand.RUN }?.let { cmd.addParameters("--warp", it) }
         configuration.extraArgs?.let { cmd.addParameters(ParametersListUtil.parse(it)) }
+        for ((key, value) in debugEnvironment) {
+            // Ren'Py separates search-path entries with "::"; keep one the user already set.
+            val existing = if (key == "RENPY_SEARCHPATH") System.getenv(key)?.takeIf { it.isNotBlank() } else null
+            cmd.withEnvironment(key, if (existing != null) "$existing::$value" else value)
+        }
         return cmd
     }
 

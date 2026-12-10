@@ -16,6 +16,10 @@
       <li>Structure view, folding and auto-indent after a colon</li>
       <li>Inspections for undefined labels, screens and names, and for labels, defaults and
           defines declared twice</li>
+      <li>Python code insight inside python blocks and $ lines, with store names resolved across
+          files and to Ren'Py's built-ins</li>
+      <li>Debugging: Python breakpoints in .rpy files and breakpoints on any Ren'Py statement,
+          with the store's variables at each stop. Nothing is added to the game.</li>
     </ul>
     ]]></description>
 
@@ -35,6 +39,7 @@
         <colorSettingsPage implementation="com.github.enerccio.renpy.lang.RenpyColorSettingsPage"/>
 
         <stubElementTypeHolder class="com.github.enerccio.renpy.psi.RenpyStubTypes"/>
+        <multiHostInjector implementation="com.github.enerccio.renpy.python.RenpyPythonInjector"/>
         <annotator language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyAnnotator"/>
         <lang.foldingBuilder language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyFoldingBuilder"/>
         <lang.psiStructureViewFactory language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyStructureViewFactory"/>
@@ -61,8 +66,17 @@
         <notificationGroup id="Ren'Py" displayType="BALLOON"/>
 
         <configurationType implementation="com.github.enerccio.renpy.run.RenpyRunConfigurationType"/>
+        <programRunner implementation="com.github.enerccio.renpy.debug.RenpyDebugRunner"/>
+        <xdebugger.breakpointType implementation="com.github.enerccio.renpy.debug.RenpyPythonBreakpointType"/>
+        <xdebugger.breakpointType implementation="com.github.enerccio.renpy.debug.RenpyStatementBreakpointType"/>
         <runConfigurationProducer implementation="com.github.enerccio.renpy.run.RenpyRunConfigurationProducer"/>
         <consoleFilterProvider implementation="com.github.enerccio.renpy.run.RenpyConsoleFilterProvider"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="Pythonid">
+        <pyReferenceResolveProvider implementation="com.github.enerccio.renpy.python.RenpyStoreResolveProvider"/>
+        <breakpointHandler implementation="com.github.enerccio.renpy.debug.RenpyPythonBreakpointHandlerFactory"/>
+        <breakpointHandler implementation="com.github.enerccio.renpy.debug.RenpyStatementBreakpointHandlerFactory"/>
     </extensions>
 
     <actions>

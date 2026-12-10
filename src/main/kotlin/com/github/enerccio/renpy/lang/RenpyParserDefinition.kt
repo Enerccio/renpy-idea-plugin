@@ -17,6 +17,7 @@ import com.github.enerccio.renpy.psi.RenpyDeclarationElementType
 import com.github.enerccio.renpy.psi.RenpyElementTypes
 import com.github.enerccio.renpy.psi.RenpyFileStubType
 import com.github.enerccio.renpy.psi.RenpyNameElement
+import com.github.enerccio.renpy.psi.RenpyPythonCode
 import com.github.enerccio.renpy.psi.RenpyReferenceElement
 import com.github.enerccio.renpy.psi.RenpyReferenceElementType
 import com.github.enerccio.renpy.psi.RenpyStatement
@@ -37,6 +38,7 @@ class RenpyParserDefinition : ParserDefinition {
         is RenpyDeclarationElementType -> RenpyDeclaration(node)
         is RenpyReferenceElementType -> RenpyReferenceElement(node)
         RenpyElementTypes.NAME -> RenpyNameElement(node)
+        RenpyElementTypes.PYTHON_CODE -> RenpyPythonCode(node)
         else -> RenpyStatement(node)
     }
 
