@@ -687,6 +687,60 @@ class RenpyIdeUiTest {
     }
 
     @Test
+    fun td_dialogueStatistics() {
+        js(
+            """
+            var window = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py Story");
+            window.show();
+            window.getContentManager().setSelectedContent(window.getContentManager().findContent("Statistics"));
+            "";
+            """.trimIndent(),
+            edt = true,
+        )
+        val numbers = waitFor("statistics", 120_000) {
+            js(
+                """
+                var view = K("com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory").getField("Companion").get(null).statsView(project);
+                var s = view == null ? null : view.getStats();
+                var out = "";
+                if (s != null) {
+                    var sp = [];
+                    var it = s.getSpeakers().iterator();
+                    while (it.hasNext()) { var x = it.next(); sp.push(x.getWho() + "/" + x.getDisplayName() + "=" + x.getCount().getWords()); }
+                    out = "blocks=" + s.getTotal().getBlocks() + " words=" + s.getTotal().getWords() + " chars=" + s.getTotal().getCharacters() +
+                        " languages=" + s.getLanguages().size() + " labels=" + s.getLabels().size() + " speakers=" + sp.join(",");
+                }
+                out;
+                """.trimIndent(),
+                edt = true,
+            ).takeIf { it.isNotEmpty() }
+        }
+        println("statistics: $numbers")
+        // The numbers Ren'Py's lint reports for The Question.
+        assertTrue(numbers, numbers.startsWith("blocks=70 words=743 chars=3919 languages=12"))
+        assertTrue(numbers, numbers.contains("s/Sylvie=163") && numbers.contains("m/Me=209") && numbers.contains("narrator/null=371"))
+
+        val image = projectDir!!.parent.resolve("statistics.png")
+        js(
+            """
+            var view = K("com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory").getField("Companion").get(null).statsView(project);
+            var w = Math.max(view.getWidth(), 700), h = Math.max(view.getHeight(), 420);
+            view.setSize(w, h);
+            view.doLayout();
+            view.validate();
+            var img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = img.createGraphics();
+            view.printAll(g);
+            g.dispose();
+            javax.imageio.ImageIO.write(img, "png", new java.io.File("$image"));
+            "";
+            """.trimIndent(),
+            edt = true,
+        )
+        println("statistics picture: $image")
+    }
+
+    @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")
         val result = js(

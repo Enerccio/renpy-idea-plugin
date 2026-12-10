@@ -314,16 +314,9 @@ internal object RenpyFlowNodeHelper {
     fun word(statement: PsiElement): String? = Regex("""^\s*([A-Za-z_]+)""").find(statement.text)?.groupValues?.get(1)
 }
 
-/** Counting words of dialogue as Ren'Py's launcher does: text tags and substitutions are not words. */
+/** Counting words of dialogue as Ren'Py's `lint` does: the whitespace-separated parts, text tags included. */
 object RenpyDialogueText {
-    fun plain(what: String): String = what
-        // `{{` and `[[` are a literal brace and bracket: keep them out of the way of the tags.
-        .replace("{{", "\u0001").replace("[[", "\u0002")
-        .replace(Regex("""\{[^{}]*\}"""), " ")
-        .replace(Regex("""\[[^\[\]]*\]"""), " x ")
-        .replace('\u0001', '{').replace('\u0002', '[')
-
-    fun wordCount(what: String): Int = plain(what).split(Regex("""\s+""")).count { it.any(Char::isLetterOrDigit) }
+    fun wordCount(what: String): Int = com.github.enerccio.renpy.stats.RenpyCount().apply { add(what) }.words
 }
 
 /**

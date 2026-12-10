@@ -146,6 +146,12 @@ Rename covers labels, screens, characters, transforms and styles, including the 
 - **Tool window** "Ren'Py Story": zoom (Ctrl+wheel, buttons, fit), tooltips with counts, double-click opens the label, the selected node's edges highlighted, menu choices' text above their target, rebuilt a moment after scripts change. "Show in Story Graph" in the editor's context menu selects the label at the caret. The graph can be copied as Graphviz DOT.
 - **Inspection** "Label nothing leads to" (off by default).
 
+### 4.9 Dialogue statistics (v0.8)
+
+- **Counting** (`RenpyDialogueStats`) follows `renpy.lint.Count`: a block is a say statement (each paragraph of a monologue string), words are `len(what.split())` with Python's notion of whitespace (Unicode spaces included) on the text as Ren'Py reads it, text tags included, and characters are code points. A menu's line without a speaker is its caption, not dialogue. Say statements in `translate <language> <id>:` blocks count for that language. The story graph uses the same word count.
+- **Checked against Ren'Py**: for The Question with its twelve translations, every total, every language and every speaker equals what `lint --by-character` reports.
+- **Statistics tab** of the Ren'Py Story tool window (also Tools | Ren'Py Dialogue Statistics): totals, menus and a reading-time estimate (200 words a minute); sortable tables of speakers (with the Character's display name), labels, files and translations (lines translated, unused blocks); double-click navigates; Copy as CSV.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model
@@ -306,8 +312,11 @@ Translation identifiers computed as Ren'Py does, dialogue and translations linke
 **v0.7 — story graph**
 The Ren'Py Story tool window, DOT export, the unreached-label inspection.
 
-**v0.8+**
-Dialogue statistics.
+**v0.8 — dialogue statistics**
+Lint-exact counts by speaker, label, file and translation in a Statistics tab.
+
+**Later**
+`translate strings` support (menu choices, `_()`), image and audio asset views, a formatter for indentation-safe cleanups.
 
 v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.
 

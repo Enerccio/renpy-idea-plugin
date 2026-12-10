@@ -30,6 +30,8 @@
           generated with the SDK's own translate command (Tools menu)</li>
       <li>Story graph: a "Ren'Py Story" tool window showing the game's labels and how jumps,
           calls, menu choices, fall-throughs and screen actions connect them</li>
+      <li>Dialogue statistics, counted as Ren'Py's lint counts them: blocks, words and characters
+          by speaker, label, file and translation, with each translation's progress</li>
     </ul>
     ]]></description>
 
@@ -111,6 +113,9 @@
         </action>
         <action id="Renpy.ShowInStory" class="com.github.enerccio.renpy.flow.RenpyShowInStoryAction">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="Renpy.DialogueStatistics" class="com.github.enerccio.renpy.stats.RenpyShowStatisticsAction">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <action id="Renpy.GenerateTranslations" class="com.github.enerccio.renpy.translation.RenpyGenerateTranslationsAction">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

@@ -44,9 +44,13 @@ class RenpyFlowToolWindowFactory : ToolWindowFactory {
 
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val view = RenpyFlowView(project)
-        val content = ContentFactory.getInstance().createContent(view, null, false)
+        val content = ContentFactory.getInstance().createContent(view, "Graph", false)
         content.setDisposer(view)
         toolWindow.contentManager.addContent(content)
+        val stats = com.github.enerccio.renpy.stats.RenpyStatsView(project)
+        val statsContent = ContentFactory.getInstance().createContent(stats, "Statistics", false)
+        statsContent.setDisposer(stats)
+        toolWindow.contentManager.addContent(statsContent)
     }
 
     companion object {
@@ -55,6 +59,10 @@ class RenpyFlowToolWindowFactory : ToolWindowFactory {
         fun view(project: Project): RenpyFlowView? =
             ToolWindowManager.getInstance(project).getToolWindow(ID)?.contentManager?.contents
                 ?.firstNotNullOfOrNull { it.component as? RenpyFlowView }
+
+        fun statsView(project: Project): com.github.enerccio.renpy.stats.RenpyStatsView? =
+            ToolWindowManager.getInstance(project).getToolWindow(ID)?.contentManager?.contents
+                ?.firstNotNullOfOrNull { it.component as? com.github.enerccio.renpy.stats.RenpyStatsView }
     }
 }
 
@@ -169,6 +177,7 @@ class RenpyShowInStoryAction : DumbAwareAction("Show in Story Graph", "Select th
         val name = labelAtCaret(e) ?: return
         val window = ToolWindowManager.getInstance(project).getToolWindow(RenpyFlowToolWindowFactory.ID) ?: return
         window.show {
+            window.contentManager.findContent("Graph")?.let { window.contentManager.setSelectedContent(it) }
             val view = RenpyFlowToolWindowFactory.view(project) ?: return@show
             if (!view.select(name)) {
                 view.refresh()

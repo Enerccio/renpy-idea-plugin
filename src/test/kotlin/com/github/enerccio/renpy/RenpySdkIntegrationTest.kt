@@ -149,6 +149,46 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         }
     }
 
+    /**
+     * The plugin's dialogue statistics of The Question, with its twelve translations, are the
+     * ones Ren'Py's own `lint --by-character` reports.
+     */
+    fun testDialogueStatisticsMatchLint() {
+        val sdk = sdk ?: return
+        val copy = java.nio.file.Files.createTempDirectory("renpy-lint")
+        try {
+            java.io.File(sdk.home.toFile(), "the_question/game").copyRecursively(copy.resolve("game").toFile())
+            copy.toFile().walk().filter { it.extension == "rpyc" }.forEach { it.delete() }
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), copy.toString(), "lint", "--by-character")
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            // lint wraps its lines; join them back.
+            val text = (output.stdout + output.stderr).replace(Regex("\\n\\s*(?=[a-z0-9,])"), " ").replace(Regex(" +"), " ")
+            fun num(s: String) = s.replace(",", "").toInt()
+            val expected = mutableMapOf<String, Triple<Int, Int, Int>>()
+            Regex("""The (game|\w+ translation) contains ([\d,]+) dialogue blocks, containing ([\d,]+) words and ([\d,]+) characters""").findAll(text).forEach {
+                expected[it.groupValues[1].removeSuffix(" translation")] = Triple(num(it.groupValues[2]), num(it.groupValues[3]), num(it.groupValues[4]))
+            }
+            Regex("""\* (\w+) has ([\d,]+) blocks? of dialogue, containing ([\d,]+) words and ([\d,]+) characters""").findAll(text).forEach {
+                expected["speaker " + it.groupValues[1]] = Triple(num(it.groupValues[2]), num(it.groupValues[3]), num(it.groupValues[4]))
+            }
+            assertTrue(text.takeLast(3000), expected.size > 10)
+
+            copy.resolve("game").toFile().walk().filter { it.extension == "rpy" }.forEach {
+                myFixture.addFileToProject(copy.relativize(it.toPath()).toString(), it.readText())
+            }
+            val stats = com.github.enerccio.renpy.stats.RenpyDialogueStats.compute(project)
+            val actual = mutableMapOf<String, Triple<Int, Int, Int>>()
+            actual["game"] = stats.total.let { Triple(it.blocks, it.words, it.characters) }
+            stats.languages.forEach { actual[it.language] = Triple(it.count.blocks, it.count.words, it.count.characters) }
+            stats.speakers.forEach { actual["speaker " + it.who] = Triple(it.count.blocks, it.count.words, it.count.characters) }
+            assertEquals(expected.toSortedMap().toString(), actual.toSortedMap().toString())
+            assertEquals(2, stats.menus)
+            assertTrue(stats.languages.all { it.translatedLines == 70 && it.unusedBlocks == 0 })
+        } finally {
+            copy.toFile().deleteRecursively()
+        }
+    }
+
     // RenpyPythonSdkBridge is not covered here: in unit tests PyCharm cannot locate its Python
     // helpers ("python-ce/lib/modules should be lib directory"), so no interpreter can be
     // introspected. It is checked in a sandbox IDE (./gradlew runIde) instead.
