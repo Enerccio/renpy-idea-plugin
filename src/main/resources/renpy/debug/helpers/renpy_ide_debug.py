@@ -130,13 +130,26 @@ def _suspend_at(path, line, description):
     exec(code, vars(store) if store is not None else {}, scope)
 
 
+def _is_launcher(basedir):
+    """The SDK's own launcher, which also loads the hook when the IDE starts it for attaching."""
+    game = os.path.join(basedir, "game")
+    return os.path.isfile(os.path.join(game, "front_page.rpy")) and os.path.isfile(os.path.join(game, "distribute.rpy"))
+
+
 def attach(cfg):
+    import renpy
+    basedir = renpy.config.basedir
+    if _is_launcher(basedir):
+        return
+    if cfg.get("attach") and os.path.isdir(basedir):
+        # Ren'Py names game scripts relative to the base folder (game/script.rpy) and pydevd makes
+        # them absolute against the working directory; a game started elsewhere would not match.
+        os.chdir(basedir)
     _cfg.update(cfg)
     _patch_pydevd()
     import pydevd_pycharm
     # Blocks until the IDE has sent its breakpoints and said "run", so none is missed.
     pydevd_pycharm.settrace(cfg["host"], port=int(cfg["port"]), suspend=bool(cfg.get("suspend")),
                             stdout_to_server=False, stderr_to_server=False)
-    import renpy
     renpy.config.statement_callbacks.append(_statement)
     renpy.config.label_callbacks.append(_label)

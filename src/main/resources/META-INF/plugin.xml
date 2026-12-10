@@ -20,6 +20,9 @@
           files and to Ren'Py's built-ins</li>
       <li>Debugging: Python breakpoints in .rpy files and breakpoints on any Ren'Py statement,
           with the store's variables at each stop. Nothing is added to the game.</li>
+      <li>New Project: a Ren'Py game made by the selected SDK's own template, with resolution and colours</li>
+      <li>Ren'Py Debug Server: debug games started from the Ren'Py launcher, a terminal or a build</li>
+      <li>Distribute: build the game's packages from a run configuration</li>
     </ul>
     ]]></description>
 
@@ -66,7 +69,9 @@
         <notificationGroup id="Ren'Py" displayType="BALLOON"/>
 
         <configurationType implementation="com.github.enerccio.renpy.run.RenpyRunConfigurationType"/>
+        <configurationType implementation="com.github.enerccio.renpy.debug.RenpyDebugServerConfigurationType"/>
         <programRunner implementation="com.github.enerccio.renpy.debug.RenpyDebugRunner"/>
+        <directoryProjectGenerator implementation="com.github.enerccio.renpy.newproject.RenpyProjectGenerator"/>
         <xdebugger.breakpointType implementation="com.github.enerccio.renpy.debug.RenpyPythonBreakpointType"/>
         <xdebugger.breakpointType implementation="com.github.enerccio.renpy.debug.RenpyStatementBreakpointType"/>
         <runConfigurationProducer implementation="com.github.enerccio.renpy.run.RenpyRunConfigurationProducer"/>

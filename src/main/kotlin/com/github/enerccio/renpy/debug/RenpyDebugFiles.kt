@@ -1,6 +1,7 @@
 package com.github.enerccio.renpy.debug
 
 import com.intellij.openapi.application.PathManager
+import com.jetbrains.python.PythonHelper
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -45,4 +46,17 @@ object RenpyDebugFiles {
             }
         }
     }
+
+    /**
+     * The environment that makes a game connect to the IDE on [port]: `RENPY_SEARCHPATH` loads the
+     * hook, `RENPY_IDE_DEBUG` configures it. [attach] marks a game started outside the IDE.
+     */
+    fun environment(port: Int, attach: Boolean): Map<String, String> {
+        val paths = listOf(helpersDir.toString(), PythonHelper.DEBUGGER.pythonPathEntry, stdlibDir.toString())
+        val config = """{"host": "127.0.0.1", "port": $port, "suspend": false, "attach": $attach, """ +
+            """"paths": [${paths.joinToString(", ") { json(it) }}]}"""
+        return linkedMapOf("RENPY_SEARCHPATH" to hookDir.toString(), "RENPY_IDE_DEBUG" to config)
+    }
+
+    private fun json(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }

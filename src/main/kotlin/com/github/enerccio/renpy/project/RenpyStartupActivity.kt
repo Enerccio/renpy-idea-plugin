@@ -1,5 +1,6 @@
 package com.github.enerccio.renpy.project
 
+import com.github.enerccio.renpy.newproject.RenpyNewProjectSetup
 import com.github.enerccio.renpy.sdk.RenpyPythonSdkBridge
 import com.github.enerccio.renpy.sdk.RenpySdkRegistry
 import com.github.enerccio.renpy.settings.RenpyConfigurable
@@ -34,6 +35,7 @@ class RenpyStartupActivity : ProjectActivity {
         withContext(Dispatchers.EDT) { excludeGeneratedFolders(project, base) }
 
         val settings = RenpyProjectSettings.getInstance(project)
+        if (settings.pendingNewProjectSetup) withContext(Dispatchers.EDT) { RenpyNewProjectSetup.finish(project) }
         if (settings.sdk != null) return
         withContext(Dispatchers.EDT) { offerSdk(project) }
     }

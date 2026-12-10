@@ -32,7 +32,15 @@ class RenpyRunState(private val configuration: RenpyRunConfiguration, environmen
             ?: throw ExecutionException("No Ren'Py SDK is selected for this project")
         val base = configuration.resolveGameBase() ?: throw ExecutionException("No game folder found")
         val cmd = GeneralCommandLine(sdk.launcher.toString())
-            .withParameters(base.toString(), configuration.command.arg)
+        if (configuration.command == RenpyCommand.DISTRIBUTE) {
+            // A launcher command, run by the SDK's launcher project: launcher distribute <game> [...]
+            cmd.withParameters(sdk.home.resolve("launcher").toString(), "distribute", base.toString())
+            configuration.packageList.forEach { cmd.addParameters("--package", it) }
+            configuration.destination?.let { cmd.addParameters("--destination", it) }
+        } else {
+            cmd.withParameters(base.toString(), configuration.command.arg)
+        }
+        cmd
             .withWorkingDirectory(base)
             .withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.CONSOLE)
             .withEnvironment("PYTHONUNBUFFERED", "1")
@@ -57,6 +65,9 @@ class RenpyRunState(private val configuration: RenpyRunConfiguration, environmen
         handler.setShouldKillProcessSoftly(false)
         ProcessTerminatedListener.attach(handler)
         if (base != null) handler.addProcessListener(OpenTracebackOnCrash(configuration, base, started))
+        if (base != null && configuration.command == RenpyCommand.DISTRIBUTE) {
+            handler.addProcessListener(RenpyDistributeNotifier(configuration, base, started))
+        }
         return handler
     }
 

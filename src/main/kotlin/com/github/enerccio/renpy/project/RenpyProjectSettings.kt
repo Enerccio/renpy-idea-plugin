@@ -20,6 +20,9 @@ class RenpyProjectSettings : PersistentStateComponent<RenpyProjectSettings.Setti
         /** Game base (the folder that contains `game/`), relative to the project dir; null = auto-detect. */
         var gameBase: String? = null
         var useSdkPython: Boolean = true
+
+        /** Set by the New Project wizard; the startup activity finishes the setup and clears it. */
+        var pendingNewProjectSetup: Boolean = false
     }
 
     private var state = SettingsState()
@@ -45,6 +48,12 @@ class RenpyProjectSettings : PersistentStateComponent<RenpyProjectSettings.Setti
         get() = state.useSdkPython
         set(value) {
             state.useSdkPython = value
+        }
+
+    var pendingNewProjectSetup: Boolean
+        get() = state.pendingNewProjectSetup
+        set(value) {
+            state.pendingNewProjectSetup = value
         }
 
     val sdk: RenpySdk? get() = RenpySdkRegistry.getInstance().find(sdkName)

@@ -6,3 +6,5 @@ build/
 out/
 local.properties
 .kotlin/
+
+.DS_Store

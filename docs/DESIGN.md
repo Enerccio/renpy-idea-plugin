@@ -170,7 +170,7 @@ The module that holds a Ren'Py project uses this Python SDK automatically. Users
 ### 5.5 Projects
 
 - **Detection:** a directory containing `game/` with `.rpy` or `.rpyc` files. When such a project is opened, the plugin offers to bind it to an SDK: the newest installed, or download one.
-- **New project wizard:** choose an SDK (or download one), a name, and a resolution. Then generate the project from the SDK's own `gui/` template and `launcher/game/gui7` generator, so it matches the SDK version exactly. The launcher has no command-line command for this (section 9), so the plugin drives the generator itself.
+- **New project wizard:** choose an SDK (or download one), a resolution and the GUI colours, in File | New Project ("Ren'Py game", a `directoryProjectGenerator`). The game is made by the launcher's own command `generate_gui <dir> --start --width … --height … --accent … --boring … [--light] --template <sdk>/gui`, the code behind the launcher's "Create New Project" (section 9), so it matches the SDK version exactly and is named after the folder. The IDE has already made the folder, and `generate_gui` refuses an existing folder without `game/`, so an empty `game/` is created first. Once the project files have loaded, the bundled Python is set up, a "Run game" configuration is added and `script.rpy` opens.
 - **Excluded from indexing:** `game/cache/`, `game/saves/`, `*.rpyc`, `*-dists/`, `log.txt`, `traceback.txt`, `errors.txt`.
 
 ## 6. Run and debug
@@ -252,7 +252,10 @@ pydevd stops only on Python lines. Most of a story is not Python: `say`, `show`,
 
 ### 6.5 Attach to a running game
 
-The game can also be started outside the IDE (the launcher, a terminal, a build), and the same mechanism still works. The IDE's **Ren'Py Debug Server** configuration listens and shows the two environment variables to set before starting the game. An "Attach" action in the IDE starts the launcher's `renpy.sh` with them already set. The game connects as soon as it starts. Nothing in the project changes.
+The game can also be started outside the IDE (the launcher, a terminal, a build), and the same mechanism still works. The IDE's **Ren'Py Debug Server** configuration (Debug only) listens on a fixed port, 5677 by default, through a `PyRemoteDebugProcess`, and its console shows the two environment variables to set before starting the game. By default it also starts the SDK's Ren'Py launcher with them set, so every game started from the launcher connects. The hook skips the launcher itself. A game connects as soon as it starts, and the server keeps listening after it exits. Nothing in the project changes.
+
+- **Working directory.** In attach mode (`"attach": true` in `RENPY_IDE_DEBUG`) the helper changes to the game's base folder before connecting. Ren'Py names game scripts relative to it, and pydevd makes them absolute against the working directory.
+- **Stop.** The IDE did not start the game, so it cannot kill it. Stop resumes a paused game before disconnecting; otherwise the game stays frozen and cannot even answer its own quit dialog.
 
 A game whose start command cannot be given environment variables (for example a packaged build started by double-click) would need the hook copied into its `game/`. That is a manual "Install debug hook" action, never automatic. The file stays inert without `RENPY_IDE_DEBUG`, and it declares `build.classify("game/0000_ide_debug.rpy*", None)` so `distribute` never ships it.
 
@@ -273,8 +276,11 @@ Parser, structure view, folding, Enter handler, labels / screens / images / char
 **v0.3 — Python and debugging**
 Python injection, store resolve, generated stubs, Debug with `.rpy` Python breakpoints, statement breakpoints, the Ren'Py variables tab.
 
-**v0.4+**
-New-project wizard, translations, story-flow graph, dialogue statistics, attach to a running game (6.5), Distribute.
+**v0.4 — create, attach, ship**
+New-project wizard (5.5), Ren'Py Debug Server and attach (6.5), Distribute as a Run configuration command, with a notification that links to the output folder.
+
+**v0.5+**
+Translations, story-flow graph, dialogue statistics.
 
 v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.
 
@@ -301,7 +307,7 @@ These checks used the macOS SDK from `renpy-8.6.2-sdk.zip` and a three-file test
 | `co_filename` | `game/script.rpy`, relative to the base directory, even with a different working directory. SDK files appear as `renpy/common/…`, and search-path files as absolute paths. |
 | Statement callbacks | `config.statement_callbacks` appended in `python early` persist. The node lookup gives the correct file and line for each statement. |
 | Store pitfall | Code defined in the store during `python early` can break during `clean_stores` at game start. Keep debugger code in modules. |
-| Launcher commands | `run`, `lint`, `compile`, `distribute`, `add_from`, `update_old_game`, `rmpersistent`, `set_project`, `get_projects_directory`. **No command for creating a project**: the new-project flow (`launcher/game/new_project.rpy`, `gui7.rpy`) exists only in the launcher UI. The wizard has to reproduce it or drive `gui7` code directly. |
+| Launcher commands | `run`, `lint`, `compile`, `distribute`, `add_from`, `update_old_game`, `rmpersistent`, `set_project`, `get_projects_directory`, and `generate_gui` (registered in `launcher/game/gui7/__init__.py`). `generate_gui <dir> --start` creates a new game exactly as the launcher's "Create New Project" does, in about 1.5 s. `distribute <game> --package pc --destination <dir>` built The Question's pc zip in about 4 s; its progress lines end in `\r`. |
 
 | **Debugger round trip** | A small test server speaking pydevd's own wire protocol (tab-separated lines; `CMD_VERSION`, `CMD_SET_BREAK` with `python-line`, `CMD_RUN`, `CMD_THREAD_SUSPEND`, `CMD_GET_FRAME`, `CMD_EVALUATE_EXPRESSION`, `CMD_THREAD_RUN`) launched the game through `renpy.sh` with the hook on `RENPY_SEARCHPATH`. The game connected 0.3 s after launch. It stopped at **(1)** a statement breakpoint on `scene` (`game/script.rpy:7`), **(2)** a Python breakpoint inside a `python:` block (`script.rpy:10`, evaluate `counter` → `20`), and **(3)** a Python breakpoint inside a function defined in `init python` (`script.rpy:3`, local `n = 20`, called from the frame at `script.rpy:10`). After a resume of all threads the game exited with code 0. With the working directory set to the project base, `.rpy` frames came back as absolute paths that matched the breakpoint paths with no mapping. |
 | PyCharm skeletons | PyCharm's skeleton generator (`helpers/generator3`) fails on the bundled Python: it needs `multiprocessing.Pipe`/`Process` (no `_multiprocessing` or `_posixshmem`) and vendored pyparsing needs `unittest`. PyCharm then reports an IDE error. The interpreter also ignores `PYTHONPATH`, but the generator appends the SDK's roots to `sys.path`. So the plugin adds a folder with a stand-in `_multiprocessing.py` (`RenpyGeneratorShim`) to the Python SDK. It switches multiprocessing to `fork` (workers inherit it), registers a minimal `unittest` in the generator process only (PyCharm's typeshed `unittest/` would otherwise import as an empty namespace package), and skips `renpy.*` skeletons. The skeletons root comes before the SDK folder (an added path), so an empty skeleton `renpy/__init__.py` would hide the real package. Result: about 1,600 skeletons (`_renpy`, `_renpybidi`, …), no IDE error, `import renpy` resolves to the sources. |

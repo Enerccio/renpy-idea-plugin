@@ -102,6 +102,23 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         assertEquals(listOf(sdk.home.resolve("the_question").toString(), "run", "--warp", "game/script.rpy:10"), cmd.parametersList.list)
     }
 
+    fun testDistributeRunsTheLauncherCommand() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        val base = sdk.home.resolve("the_question")
+        val config = configuration(RenpyCommand.DISTRIBUTE, base).also {
+            it.packages = "pc, mac"
+            it.destination = "/tmp/out"
+        }
+        config.checkConfiguration()
+        val env = ExecutionEnvironmentBuilder.create(project, DefaultRunExecutor.getRunExecutorInstance(), config).build()
+        val cmd = (config.getState(env.executor, env) as RenpyRunState).buildCommandLine()
+        assertEquals(
+            listOf(sdk.home.resolve("launcher").toString(), "distribute", base.toString(), "--package", "pc", "--package", "mac", "--destination", "/tmp/out"),
+            cmd.parametersList.list,
+        )
+    }
+
     // RenpyPythonSdkBridge is not covered here: in unit tests PyCharm cannot locate its Python
     // helpers ("python-ce/lib/modules should be lib directory"), so no interpreter can be
     // introspected. It is checked in a sandbox IDE (./gradlew runIde) instead.

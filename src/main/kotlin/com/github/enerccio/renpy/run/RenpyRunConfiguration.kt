@@ -47,6 +47,9 @@ enum class RenpyCommand(val arg: String, val title: String) {
     RUN("run", "Run"),
     LINT("lint", "Lint"),
     COMPILE("compile", "Compile"),
+
+    /** The launcher's `distribute`: builds the game's packages (zip, dmg, ...). */
+    DISTRIBUTE("distribute", "Distribute"),
     ;
 
     override fun toString(): String = title
@@ -65,6 +68,12 @@ class RenpyRunConfigurationOptions : LocatableRunConfigurationOptions() {
     /** `game/script.rpy:42`; only used with the run command. */
     var warp by string()
     var extraArgs by string()
+
+    /** Distribute only: comma-separated package names (pc, mac, linux, market, ...); empty = Ren'Py's defaults. */
+    var packages by string()
+
+    /** Distribute only: output folder; empty = Ren'Py's default (`<name>-dists` next to the game). */
+    var destination by string()
 }
 
 class RenpyRunConfiguration(project: Project, factory: ConfigurationFactory, name: String) :
@@ -95,6 +104,21 @@ class RenpyRunConfiguration(project: Project, factory: ConfigurationFactory, nam
         set(value) {
             options.extraArgs = value?.takeIf { it.isNotBlank() }
         }
+
+    var packages: String?
+        get() = options.packages
+        set(value) {
+            options.packages = value?.takeIf { it.isNotBlank() }
+        }
+
+    var destination: String?
+        get() = options.destination
+        set(value) {
+            options.destination = value?.takeIf { it.isNotBlank() }
+        }
+
+    /** [packages] as a list. */
+    val packageList: List<String> get() = packages.orEmpty().split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
 
     /** The game base this configuration runs: its own setting, else the project's. */
     fun resolveGameBase(): Path? {

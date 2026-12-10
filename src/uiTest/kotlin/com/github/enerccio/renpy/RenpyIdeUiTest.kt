@@ -32,6 +32,7 @@ class RenpyIdeUiTest {
         private lateinit var robot: RemoteRobot
 
         private const val PLUGIN_ID = "com.github.enerccio.renpy"
+        private const val SERVER_PORT = 5677
         private const val GUI_INIT_LINE = 12 // `gui.init(1280, 720)` in an `init python` block of gui.rpy
         private const val WARP_LINE = 110 // `m "It's a kind of videogame..."` in The Question's script.rpy
 
@@ -394,6 +395,134 @@ class RenpyIdeUiTest {
         // Nothing of the debugger was written into the game.
         val leftovers = Files.walk(projectDir!!.resolve("game")).use { s -> s.filter { it.fileName.toString().contains("ide_debug") }.toList() }
         assertEquals(emptyList<Path>(), leftovers)
+    }
+
+    @Test
+    fun t8_distributeBuildsAPackage() {
+        val dest = Files.createTempDirectory("renpy-dist")
+        js(
+            """
+            var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
+            var rm = com.intellij.execution.RunManager.getInstance(project);
+            var settings = rm.createConfiguration("UI test: distribute", type.getFactory());
+            var c = settings.getConfiguration();
+            c.setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("DISTRIBUTE").get(null));
+            c.setPackages("pc");
+            c.setDestination("$dest");
+            rm.addConfiguration(settings);
+            com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultRunExecutor.getRunExecutorInstance());
+            "ok";
+            """.trimIndent(),
+            edt = true,
+        )
+        val zip = waitFor("pc package in $dest", 300_000) {
+            Files.list(dest).use { s -> s.filter { it.fileName.toString().endsWith("-pc.zip") }.findFirst().orElse(null) }
+                ?.takeIf { js("""String(running().length);""") == "0" }
+        }
+        println("distribute: $zip (${Files.size(zip)} bytes)")
+        assertTrue(Files.size(zip) > 1_000_000)
+        dest.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun t9_debugServerAttachesToAGameStartedElsewhere() {
+        js(
+            """
+            var util = com.intellij.xdebugger.XDebuggerUtil.getInstance();
+            var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+            app.runWriteAction(new java.lang.Runnable({ run: function () {
+                var all = bm.getAllBreakpoints();
+                for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyStatementBreakpointType")),
+                    com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game/script.rpy").getUrl(), ${WARP_LINE - 1}, null);
+            } }));
+            var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.debug.RenpyDebugServerConfigurationType"));
+            var rm = com.intellij.execution.RunManager.getInstance(project);
+            var settings = rm.createConfiguration("UI test: debug server", type.getFactory());
+            settings.getConfiguration().setPort($SERVER_PORT);
+            settings.getConfiguration().setStartLauncher(false);
+            rm.addConfiguration(settings);
+            com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
+            "ok";
+            """.trimIndent(),
+            edt = true,
+        )
+        waitFor("debug server session", 60_000) {
+            js("""String(com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession() != null);""").takeIf { it == "true" }
+        }
+        // The environment the server's console shows, as a user would copy it.
+        val env = js(
+            """
+            var files = K("com.github.enerccio.renpy.debug.RenpyDebugFiles").getField("INSTANCE").get(null);
+            var m = files.environment($SERVER_PORT, true);
+            var out = []; var it = m.entrySet().iterator();
+            while (it.hasNext()) { var e = it.next(); out.push(e.getKey() + "\u0001" + e.getValue()); }
+            out.join("\u0002");
+            """.trimIndent(),
+        ).split('\u0002').associate { it.substringBefore('\u0001') to it.substringAfter('\u0001') }
+        assertEquals(setOf("RENPY_SEARCHPATH", "RENPY_IDE_DEBUG"), env.keys)
+
+        // Started outside the IDE, from another working directory.
+        val gameLog = Files.createTempFile("attach-game", ".log")
+        val platform = if (System.getProperty("os.name").startsWith("Mac")) "py3-mac-universal" else "py3-linux-x86_64"
+        val launcher = sdkHome!!.resolve("lib").resolve(platform).resolve("renpy")
+        val game = ProcessBuilder(launcher.toString(), projectDir.toString(), "run", "--warp", "game/script.rpy:$WARP_LINE")
+            .directory(Files.createTempDirectory("elsewhere").toFile())
+            .redirectErrorStream(true)
+            .redirectOutput(gameLog.toFile())
+            .apply { environment().putAll(env) }
+            .start()
+        try {
+            val stop = try {
+                waitForStop("statement breakpoint, game started elsewhere")
+            } catch (e: AssertionError) {
+                println("game alive=${game.isAlive}; output:\n" + Files.readString(gameLog))
+                println("session: " + js(
+                    """
+                    var s = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession();
+                    s == null ? "none" : ("suspended=" + s.isSuspended() + " connected=" + s.getDebugProcess().isConnected());
+                    """.trimIndent(),
+                ))
+                throw e
+            }
+            assertEquals("script.rpy:$WARP_LINE", stop)
+        } finally {
+            js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stop(); "ok";""", edt = true)
+            game.destroyForcibly()
+            game.waitFor()
+        }
+    }
+
+    @Test
+    fun tz_newProjectWizardMakesAGame() {
+        val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")
+        val result = js(
+            """
+            var holder = [""];
+            app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                var list = com.intellij.openapi.extensions.ExtensionPointName.create("com.intellij.directoryProjectGenerator").getExtensionList();
+                var gen = null;
+                for (var i = 0; i < list.size(); i++) if (String(list.get(i).getName()) == "Ren'Py game") gen = list.get(i);
+                if (gen == null) { holder[0] = "generator not registered"; return; }
+                var peer = gen.createPeer();
+                peer.getComponent();
+                var settings = peer.getSettings();
+                holder[0] = String(settings.getSdk() == null ? "no sdk" : settings.getSdk().getName()) + "|" + String(peer.validate() == null)
+                    + "|" + settings.getWidth() + "x" + settings.getHeight();
+                holder.push(settings);
+            } }), com.intellij.openapi.application.ModalityState.nonModal());
+            if (holder.length > 1) {
+                var s = holder[1];
+                K("com.github.enerccio.renpy.newproject.RenpyProjectGenerator").getField("Companion").get(null)
+                    .generate(s.getSdk(), java.nio.file.Path.of("$dir"), s);
+            }
+            holder[0];
+            """.trimIndent(),
+        )
+        println("wizard: $result")
+        assertTrue(result, result.matches(Regex("Ren'Py [0-9.]+\\|true\\|1920x1080")))
+        assertTrue(Files.isRegularFile(dir.resolve("game/script.rpy")))
+        dir.parent.toFile().deleteRecursively()
     }
 
     /** Waits for the current debug session to suspend and returns `file:line` (1-based) of the stop. */

@@ -1,6 +1,7 @@
 package com.github.enerccio.renpy.debug
 
 import com.github.enerccio.renpy.project.RenpyProjectSettings
+import com.github.enerccio.renpy.project.RenpyProjectUtil
 import com.github.enerccio.renpy.run.RenpyCommand
 import com.github.enerccio.renpy.run.RenpyRunConfiguration
 import com.github.enerccio.renpy.run.RenpyRunState
@@ -17,7 +18,6 @@ import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugProcessStarter
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebuggerManager
-import com.jetbrains.python.PythonHelper
 import com.jetbrains.python.debugger.PyDebugProcess
 import java.io.IOException
 import java.net.InetAddress
@@ -34,9 +34,11 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
     override fun getRunnerId(): String = "RenpyDebugRunner"
 
     override fun canRun(executorId: String, profile: RunProfile): Boolean =
-        executorId == DefaultDebugExecutor.EXECUTOR_ID && profile is RenpyRunConfiguration && profile.command == RenpyCommand.RUN
+        executorId == DefaultDebugExecutor.EXECUTOR_ID &&
+            (profile is RenpyRunConfiguration && profile.command == RenpyCommand.RUN || profile is RenpyDebugServerConfiguration)
 
     override fun doExecute(state: RunProfileState, environment: ExecutionEnvironment): RunContentDescriptor? {
+        if (state is RenpyDebugServerConfiguration.State) return debugServer(state, environment)
         val runState = state as RenpyRunState
         val configuration = environment.runProfile as RenpyRunConfiguration
         val base = configuration.resolveGameBase() ?: throw ExecutionException("No game folder found")
@@ -49,10 +51,7 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
         }
 
         val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
-        runState.debugEnvironment = mapOf(
-            "RENPY_SEARCHPATH" to RenpyDebugFiles.hookDir.toString(),
-            "RENPY_IDE_DEBUG" to config(server.localPort),
-        )
+        runState.debugEnvironment = RenpyDebugFiles.environment(server.localPort, attach = false)
         val result = try {
             runState.execute(environment.executor, this)
         } catch (e: ExecutionException) {
@@ -70,15 +69,35 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
         }).environment(environment).startSession().runContentDescriptor
     }
 
-    private fun config(port: Int): String {
-        val paths = listOf(
-            RenpyDebugFiles.helpersDir.toString(),
-            PythonHelper.DEBUGGER.pythonPathEntry,
-            RenpyDebugFiles.stdlibDir.toString(),
-        )
-        return """{"host": "127.0.0.1", "port": $port, "suspend": false, "paths": [${paths.joinToString(", ") { json(it) }}]}"""
-    }
 
-    private fun json(s: String): String =
-        "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    /** A [RenpyRemoteDebugProcess] on the configured port; games started outside the IDE connect to it. */
+    private fun debugServer(state: RenpyDebugServerConfiguration.State, environment: ExecutionEnvironment): RunContentDescriptor? {
+        val configuration = environment.runProfile as RenpyDebugServerConfiguration
+        val base = RenpyProjectUtil.gameBase(environment.project)?.toNioPath()
+        val sdkHome = RenpyProjectSettings.getInstance(environment.project).sdk?.home
+        try {
+            RenpyDebugFiles.ensure()
+        } catch (e: IOException) {
+            throw ExecutionException("Could not write the debugger's files: ${e.message}", e)
+        }
+        val server = try {
+            ServerSocket(configuration.port, 0, InetAddress.getLoopbackAddress())
+        } catch (e: IOException) {
+            throw ExecutionException("Port ${configuration.port} is in use. Choose another in the configuration.", e)
+        }
+        val env = RenpyDebugFiles.environment(server.localPort, attach = true)
+        state.debugEnvironment = env
+        val result = try {
+            state.execute(environment.executor, this)
+        } catch (e: ExecutionException) {
+            server.close()
+            throw e
+        }
+        return XDebuggerManager.getInstance(environment.project).newSessionBuilder(object : XDebugProcessStarter() {
+            override fun start(session: XDebugSession): XDebugProcess =
+                RenpyRemoteDebugProcess(session, server, result.executionConsole, result.processHandler, env, configuration.startLauncher).apply {
+                    if (base != null) positionConverter = RenpyPositionConverter(base, sdkHome)
+                }
+        }).environment(environment).startSession().runContentDescriptor
+    }
 }
