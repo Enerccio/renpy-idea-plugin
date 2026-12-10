@@ -1,0 +1,311 @@
+# Ren'Py support for JetBrains IDEs — design
+
+Status: draft 4 · 2026-12-10, checked against Ren'Py 8.6.2
+
+## 1. Goal
+
+A plugin for PyCharm (and IntelliJ IDEA with the Python plugin) that makes writing a Ren'Py visual novel feel like writing code in a first-class language. The pieces:
+
+- **The SDK handled like Tomcat.** Pick a Ren'Py version, the IDE downloads it (or you point it at one already on disk), and everything else is configured from it: the interpreter, library roots, and run configurations.
+- **Run, warp, lint and debug from the IDE.** The game starts from the SDK's `renpy.sh` / `renpy.exe`, without the launcher GUI. Debug follows rpydb's model: a drop-in `python early` hook connects the game to PyCharm's own debugger, including breakpoints in `.rpy` files.
+- **A real language**: highlighting, navigation between labels, screens, images and characters, Python that resolves against the SDK, and inspections that catch what `lint` catches, before you run.
+
+Platform: PyCharm-based, so the dependency on `com.intellij.modules.python` is **required**. Target Ren'Py 8.x (newest stable is 8.6.2). Ren'Py 7 is best effort: syntax only.
+
+## 2. What the plugin has to understand
+
+A `.rpy` file is four languages layered on one indentation-based block structure:
+
+| Layer | Examples | Approach |
+|---|---|---|
+| **Script statements** | `label`, `jump`, `call`, `menu`, `scene`, `show`, `hide`, `with`, `say`, `define`, `default`, `image`, `init`, `translate`, `return`, `pause`, `play`/`stop`/`queue`, `nvl`, `window` | Our own lexer and parser |
+| **ATL** | `transform t:` blocks, `show x:` blocks, `linear 1.0 xalign 0.5`, `repeat`, `parallel`, `block`, `choice`, `on` | Our own parser |
+| **Screen language** | `screen s():`, `vbox`, `text`, `textbutton ... action ...`, `use`, `for`, `if`, `has` | Our own parser; property values are Python expressions |
+| **Python** | `$ x = 1`, `python:` / `init python:` blocks, conditions, `define` right-hand sides, screen property values, `*_ren.py` files | Injected PyCharm Python PSI |
+
+Dialogue strings contain a fifth mini-language: text tags (`{b}`, `{color=#f00}`, `{w=0.5}`) and interpolation (`[player_name]`, `[x!t]`). A sub-lexer over string tokens handles it.
+
+File types:
+- `.rpy`, `.rpym` → Ren'Py script
+- `*_ren.py` → Python, with its `"""renpy ... """` blocks injected as Ren'Py script
+- `.rpyc`, `.rpymc`, `.rpyb` → binary, excluded from indexing
+
+## 3. Module layout
+
+```
+renpy-intellij/
+  build.gradle.kts           IntelliJ Platform Gradle Plugin 2.x, Kotlin, targets PyCharm (Community)
+  src/main/kotlin/…/renpy/
+    lang/        Language, FileType, icons
+    lexer/       JFlex lexer + indent/dedent layer + text-tag sub-lexer
+    parser/      hand-written PsiBuilder parser (script, ATL, screen)
+    psi/         PSI and stub element types
+    index/       stub indices: labels, screens, images, characters, transforms, styles, store vars
+    resolve/     references for jump/call/show/use/at/with/style/say-who
+    python/      Python injection, store-name resolve, type provider
+    sdk/         Ren'Py SDK model, registry, downloader, detection, Python SDK bridge
+    project/     project detection, new-project wizard, module setup
+    run/         run configurations (Run, Warp, Lint, Distribute), console filters
+    debug/       .rpy breakpoint types, remote pydevd session, hook file management
+    completion/  contributors per context
+    inspection/  inspections and quick fixes
+    editor/      highlighting, folding, structure view, commenter, Enter/Backspace handlers, spell checking
+    tools/       story-flow tool window, dialogue statistics
+  src/main/python/
+    renpy_ide_debug.py       loaded by the game's debug hook: pydevd connect + statement breakpoints (section 6)
+```
+
+## 4. Language
+
+### 4.1 Lexer
+
+- JFlex lexer wrapped in a layer that emits `INDENT` / `DEDENT` / `NEWLINE` and suppresses them inside brackets and line continuations, like PyCharm's `PythonIndentingLexer`.
+- Keywords are lexed as identifiers and remapped by the parser. Ren'Py keywords are contextual, and creator-defined statements (`renpy.register_statement`) add new ones.
+- Strings keep their delimiters, so the text-tag sub-lexer and the Python injector can find content ranges.
+- Python regions (`$ …` to end of line, `python:` block bodies) are one opaque `PYTHON_CODE` token, which becomes a clean injection host.
+
+### 4.2 Parser
+
+The parser is hand-written on `PsiBuilder`, not Grammar-Kit:
+- Which statement a line is depends on its first word and on the block it is in (script, ATL, screen, menu, translate).
+- Error recovery is per line: one broken line must not poison the rest of the file.
+- Unknown statements (creator-defined) become a generic `UserStatement` with an optional block, not an error.
+
+The PSI is block-structured: `RenpyFile` → statements → `Block` → statements. Every statement implements `RenpyStatement`, so structure view, folding and the unreachable-code check stay generic.
+
+### 4.3 Stubs and indices
+
+| Index | Source | Notes |
+|---|---|---|
+| `RenpyLabelIndex` | `label x:` | local labels `.foo` are stored by their full name `parent.foo` |
+| `RenpyScreenIndex` | `screen x(...)` | parameters kept for completion and use-site checks |
+| `RenpyImageIndex` | `image a b c = …` | tag is the first word, attributes are the rest |
+| `RenpyCharacterIndex` | `define e = Character(...)` | detected by callee: `Character`, `DynamicCharacter`, `NVLCharacter`, or a call on an existing character |
+| `RenpyTransformIndex` | `transform x:`, `define x = Transform(...)` | |
+| `RenpyStyleIndex` | `style x:`, `style x is y` | |
+| `RenpyStoreVarIndex` | `define`, `default`, top-level names in `init python` | namespaced: `define audio.x`, `init python in mystore` |
+
+Auto images get a file-based index over `game/images/**`, using Ren'Py's own naming rule (lowercased, `_` and `/` become spaces, extension dropped). So `show eileen happy` resolves to `images/eileen happy.png`.
+
+The SDK's `renpy/common/*.rpy` files are indexed as library sources, so builtins such as `dissolve`, `narrator`, the default screens and the default styles resolve the same way as the game's own declarations.
+
+### 4.4 References
+
+| Site | Resolves to |
+|---|---|
+| `jump x`, `call x`, `Jump("x")`, `Call("x")`, `renpy.jump("x")` | label |
+| `jump expression …` | not resolved, no warning |
+| `show/scene/hide tag attrs` | image declaration or image file; attributes resolve as a set |
+| say who (`e "Hello"`) | character `define` |
+| `use x`, `ShowScreen("x")`, `renpy.show_screen("x")` | screen |
+| `at x`, transform names in ATL | transform |
+| `with x` | transition (store var or SDK builtin) |
+| `style x`, `style_prefix`, `style "x"` | style |
+| `[name]` in dialogue | store variable |
+
+Rename covers labels, screens, characters, transforms and styles, including the string forms in Python calls.
+
+### 4.5 Python
+
+- **Injection.** A `MultiHostInjector` injects Python into `PYTHON_CODE` hosts, expression hosts and relevant string arguments. All fragments in one file form one virtual Python document, so names flow from one `python:` block to the next.
+- **Cross-file store.** Ren'Py's `store` is one namespace spread over all files. A custom resolve provider (`Pythonid.pyReferenceResolveProvider`) falls back to `RenpyStoreVarIndex` for names unresolved inside injected fragments, and a `PyTypeProvider` gives `define`/`default` names the type of their right-hand side. **This is the part with the most risk; prototype it early.** If the extension points are not enough, the fallback is to suppress "unresolved reference" in injected fragments and provide our own completion.
+- **Interpreter.** The Python SDK of the project is the Python bundled inside the Ren'Py SDK (section 5.4). Stdlib, `renpy.*` and the exact language version then resolve with no extra setup. Compiled modules (`.pyx`/`.so`) are covered by `.pyi` stubs that the plugin generates once per SDK version from the SDK's `.pyx` sources, and caches.
+
+### 4.6 Editor, completion, inspections
+
+- **Editor:** lexer highlighting plus an annotator for semantic colors. Folding of blocks and dialogue runs ("fold all dialogue" shows a skeleton of the story). Structure view. Enter / Backspace handlers that follow Ren'Py's indentation. Commenter, brace and quote matching, and spell checking limited to dialogue and menu choices. No full formatter in v1: a formatter for an indentation-sensitive language is high risk for little gain. "Normalize indentation" is an action instead.
+- **Completion by context:** labels after `jump`/`call`, image tags and then valid attributes after `show`/`scene`, transitions after `with`, transforms after `at`, screens after `use`, characters at statement start, displayables and properties inside `screen`, ATL properties, text tags after `{`, store names after `[`.
+- **Inspections:**
+  - undefined label, screen, transform or character → error, with "create" quick fixes
+  - undefined image (no declaration and no file) → warning
+  - duplicate label or screen → error
+  - unused label → weak warning, off by default
+  - unreachable statements after `jump`/`return` → warning
+  - `define`d name reassigned at runtime → warning, quick fix: change to `default`
+  - inconsistent indentation → error
+  - malformed or unclosed text tags → warning
+  - missing translations → weak warning
+  - results of a background `lint` run → opt-in external annotator
+
+## 5. SDK management ("Tomcat-like")
+
+### 5.1 Model
+
+A **Ren'Py SDK** is an application-level entity like a Tomcat installation: one registry per IDE, shared by all projects, managed in *Settings → Languages & Frameworks → Ren'Py → SDKs*. Each entry has:
+
+- `home`, the SDK root: the directory containing `renpy.py`, `renpy.sh`, `renpy/`, `lib/`, `launcher/`, `gui/`
+- `version`, read from `renpy/vc_version.py` or from `renpy.version_tuple` by running the bundled Python once
+- `source`: downloaded (owned by the plugin, can be deleted from the UI) or external (user-supplied path, never deleted)
+- derived data: the path to the bundled Python for this host OS, plus the Python SDK and library entries generated from it (5.4)
+
+Each project or module selects one SDK. That selection lives in the project settings, as a name rather than a path, so the project stays portable between machines.
+
+### 5.2 Download
+
+*Settings → Ren'Py → SDKs → Download…* opens a version picker:
+
+- **Versions** come from the plain directory index at `https://www.renpy.org/dl/`. Keep entries that look like versions (`8.6.2/`), sort them numerically (the index is not in numeric order), and show 8.x by default with a "show older" toggle. The current stable version is preselected; `https://www.renpy.org/latest.html` gives it.
+- **Artifact:** `renpy-<v>-sdk.zip`, the all-platforms archive. One format on every host, no `.dmg` mounting and no `.7z.exe`. Linux ARM hosts use `renpy-<v>-sdkarm.tar.bz2` instead.
+- **Integrity:** each version directory has a PGP-signed `checksums.txt` with md5, sha1 and sha256 sections. Download it and verify the archive's SHA-256 before extracting (section 9).
+- **Install location:** `~/.renpy-sdks/<version>/` by default, configurable. Extraction is a background task with progress and cancel. Afterwards, set the executable bits on `renpy.sh` and the binaries in `lib/py3-*/`. Java's zip APIs drop them.
+- **Updates:** a notification when a newer stable release than any installed one appears in the index, checked at most once a day.
+
+The same picker appears inline in the new-project wizard and in the "No Ren'Py SDK configured" editor banner.
+
+### 5.3 Locate existing
+
+*Add…* takes a folder and validates that `renpy.py` and `renpy/` are present. Auto-detection suggests SDKs it finds in the usual places: `~/renpy-*-sdk`, `/Applications/renpy-*-sdk`, `C:\Program Files\renpy-*`, `~/Downloads/renpy-*-sdk`. It also finds the SDK that the launcher's own preferences point at, if those can be read.
+
+### 5.4 Python SDK bridge
+
+When an SDK is registered, the plugin creates (or reuses) a PyCharm Python SDK named `Ren'Py <version>`:
+
+- interpreter: `lib/py3-<platform>/python` (`python.exe` on Windows), which is Python 3.12 in 8.6. Its stdlib is `.pyc` only, so stdlib code insight comes from PyCharm's typeshed stubs.
+- extra paths: the SDK root, so `renpy.*` resolves, plus the generated stub directory
+- flagged as Ren'Py-owned, so it is hidden from the general interpreter list or labeled there, and removed together with the Ren'Py SDK
+
+The module that holds a Ren'Py project uses this Python SDK automatically. Users never configure an interpreter by hand.
+
+### 5.5 Projects
+
+- **Detection:** a directory containing `game/` with `.rpy` or `.rpyc` files. When such a project is opened, the plugin offers to bind it to an SDK: the newest installed, or download one.
+- **New project wizard:** choose an SDK (or download one), a name, and a resolution. Then generate the project from the SDK's own `gui/` template and `launcher/game/gui7` generator, so it matches the SDK version exactly. The launcher has no command-line command for this (section 9), so the plugin drives the generator itself.
+- **Excluded from indexing:** `game/cache/`, `game/saves/`, `*.rpyc`, `*-dists/`, `log.txt`, `traceback.txt`, `errors.txt`.
+
+## 6. Run and debug
+
+Debugging follows rpydb's launch model. The game is started the ordinary way, and a drop-in `python early` hook turns it into a debuggee. The hook is loaded from an IDE-owned directory through `RENPY_SEARCHPATH`, so nothing is written into `game/`. Nothing wraps or replaces Ren'Py's entry point, so a debug session runs exactly the same startup as a normal run, the launcher's, or a player's.
+
+### 6.0 Why a hook: the two ways to get a debugger in
+
+A Python debugger has to be inside the process from early on. There are only two ways to get it there:
+
+1. **The IDE starts Python itself.** PyCharm normally debugs by running `python pydevd.py --file <script>`. For Ren'Py that means running the SDK's bundled Python on `renpy.py` directly. Nothing goes into `game/`, but the IDE takes over Ren'Py's entry point. That raises three questions. Does `renpy.py` still find its base directory when it is run under pydevd? What environment does `renpy.sh` set that the IDE would have to reproduce? Statement breakpoints still need code inside Ren'Py, so a wrapper script around `renpy.py` would be needed anyway. This is what draft 2 proposed. It will probably work, but it is a reimplementation of the launch.
+2. **The game pulls the debugger in.** This is rpydb's way: a `python early` file calls `settrace` from inside the game. It is the only way that works when Python is started by something the IDE does not control, such as `renpy.sh`, `renpy.exe`, the launcher GUI, or a game started on another machine. PyCharm's "attach to process" injects with gdb or lldb, which is fragile and blocked by macOS SIP, so it is not an alternative.
+
+Debugging the game exactly as it normally starts therefore needs option 2. This design uses option 2. It does not touch Ren'Py's startup, the same hook gives "attach to a running game" for free (6.5), and the hook does not even need to be in `game/` (6.2). Option 1 remains possible, but no longer has an advantage. The debugger side (6.3, 6.4) is the same for both.
+
+### 6.1 Launching
+
+All configurations start the SDK's own launcher script directly, without the launcher GUI:
+
+```
+<sdk>/renpy.sh <project-base> <command> [args]      (macOS / Linux)
+<sdk>/renpy.exe <project-base> <command> [args]     (Windows)
+```
+
+| Configuration | Command | Extras |
+|---|---|---|
+| **Run** | `run` | optional `--warp` |
+| **Debug** | `run` + hook (6.2) | same configuration as Run, started with the Debug button |
+| **Warp here** | `run --warp file:line` | gutter and context action on any statement line; also debuggable |
+| **Lint** | `lint` | output parsed into a console with file:line hyperlinks, plus a "Problems" view |
+| **Compile** | `compile` | quick check without running the game |
+| **Distribute** | launcher `distribute` | choose packages; output folder shown in a notification |
+
+Console filters turn Ren'Py tracebacks (`File "game/script.rpy", line 12`) and `traceback.txt` / `errors.txt` into hyperlinks. After a crash, `traceback.txt` opens automatically.
+
+### 6.2 The debug hook
+
+The hook is the descendant of rpydb's `0000_debugger.rpy`: one file, `0000_ide_debug.rpy`. **It is not placed in `game/`.** It lives in an IDE-owned directory, which the Debug runner adds to Ren'Py's script search path with the `RENPY_SEARCHPATH` environment variable. Ren'Py scans every search-path directory for scripts, so the file runs exactly as if it were in `game/`. Verified on 8.6.2.
+
+```renpy
+python early:
+    import os
+    if os.environ.get("RENPY_IDE_DEBUG"):
+        import sys, json
+        _cfg = json.loads(os.environ["RENPY_IDE_DEBUG"])
+        sys.path[0:0] = _cfg["paths"]
+        import renpy_ide_debug
+        renpy_ide_debug.attach(_cfg)
+```
+
+- `0000_` plus `python early` makes it run before any other script code, so breakpoints in `init` blocks and `define`s are hit, as in rpydb.
+- **All logic is in a real module** (`renpy_ide_debug.py`), never in the store. Ren'Py wipes and restores the store at game start (`clean_stores`). A tracer defined in a `python early` block lost its own global halfway through that wipe and crashed the game in testing.
+- `_cfg["paths"]` puts three directories on `sys.path`: the plugin's helper directory, PyCharm's pydevd helpers, and a **stdlib shim**. Ren'Py's embedded Python 3.12 has a trimmed standard library, and pydevd needs `xmlrpc`, which is missing. `bdb` is missing too. The plugin ships pure-Python copies of the missing modules from CPython 3.12. With them, `import pydevd, pydevd_pycharm` works inside the game. Verified.
+- `renpy_ide_debug.attach()` connects to the IDE with `pydevd_pycharm.settrace(host, port, suspend=…)` and installs the statement hook (6.4). A tracer installed this way in `python early` is still active once the story runs (`label start`). Verified.
+- **Wait for the debugger** is rpydb's default and stays the default here: `settrace` blocks until the IDE accepts, so no early breakpoint is missed. "Suspend on start" is an extra checkbox.
+- The hook directory belongs to the IDE, so Ren'Py's `.rpyc` for the hook is written there and not into the project.
+
+**Direction.** In rpydb the game listened on port 14711 and the debugger connected. Here the IDE listens and the game connects, because that is pydevd's native "remote debug server" model. The IDE knows the port before it launches the game, two games cannot collide on a port, and nothing in a running game listens on the network.
+
+### 6.3 IDE side
+
+- The Debug runner opens a server socket on a free port and creates a PyCharm `PyRemoteDebugProcess` (the class behind PyCharm's "Python Debug Server"; confirm it is reachable from the Community codebase). It then starts `renpy.sh` with `RENPY_SEARCHPATH=<hook dir>` and `RENPY_IDE_DEBUG={"host":…,"port":…,"paths":[…],"mode":…}`. If the user already has a `RENPY_SEARCHPATH`, the hook directory is appended with Ren'Py's `::` separator.
+- Path mapping: `co_filename` for game scripts is **relative to the project base** (`game/script.rpy`). That holds even when the process's working directory is somewhere else. The SDK's own scripts appear as `renpy/common/00start.rpy`, and files from extra search-path directories appear as absolute paths. The plugin either sets the working directory to the project base, so pydevd's absolute-path normalization lines up, or registers explicit path mappings: `game/` → project, `renpy/` → SDK home. Verified on 8.6.2.
+- Python breakpoints in `.py` files work unchanged. For `.rpy` files, `RenpyPythonLineBreakpoint` (allowed only on lines inside Python regions) is handed to pydevd through a `PyBreakpointHandlerFactory`, exactly like a Python line breakpoint. Ren'Py compiles `$` lines and `python:` blocks with the `.rpy` file name and real line numbers.
+- Stopping, stepping, variables, watches, evaluate and conditional breakpoints all come from PyCharm. A "show only game frames" toggle hides Ren'Py's own frames.
+- **Threads.** Ren'Py runs a preloader, a periodic thread and file-scan threads next to the main thread. With suspend policy "all", those stop too, and a resume must release every thread. In testing, resuming only the main thread left the game unable to exit.
+- **Stop.** A suspended game ignores SIGTERM, because the loop that would handle it is frozen. The Stop action detaches the debugger first and then kills the process hard (SIGKILL / `TerminateProcess`). It never waits for a polite shutdown.
+- **Store frames.** A `python:` block's frame has the whole Ren'Py store as its locals: hundreds of builtins such as `Alpha`, `Dissolve`, `Any`. The variables view needs a "game variables only" filter that hides names present in the clean store.
+
+### 6.4 Statement breakpoints
+
+pydevd stops only on Python lines. Most of a story is not Python: `say`, `show`, `jump`, `menu`. For those there is `RenpyStatementBreakpoint`, which can be placed on any statement line:
+
+- `renpy_ide_debug` appends a callback to `renpy.config.statement_callbacks`. Ren'Py calls it with the statement kind before every statement. The callback looks up `renpy.game.script.namemap[renpy.game.context().current]` to get the node, which carries `filename` and `linenumber`. Verified on 8.6.2: a callback added in `python early` survives into the game and reports `('label', 'game/script.rpy', 7)`, `('python', 'game/script.rpy', 8)` and so on, with correct line numbers. It also sees the SDK's own statements (`renpy/common/00start.rpy`), so a "game files only" filter is needed.
+- On a match it calls `pydevd.settrace(suspend=True)`, which suspends inside the callback. Verified: the IDE receives a normal suspend with the helper's frame on top, whose locals carry the statement (`renpy_statement = 'scene game/script.rpy:7'`). The plugin hides that helper frame. PyCharm shows the stack with a synthetic top frame "`label start` · game/script.rpy:42", and a **Ren'Py** variables tab: the current label, the label call stack (`return_stack`), the shown images per layer, the active screens, and the store variables changed since the last stop.
+- Statement breakpoints travel from the IDE to the game as a pydevd custom command, or over a small side channel if pydevd has no room for one. Prototype this.
+- **Step over statement** is a one-shot "break on the next node".
+
+### 6.5 Attach to a running game
+
+The game can also be started outside the IDE (the launcher, a terminal, a build), and the same mechanism still works. The IDE's **Ren'Py Debug Server** configuration listens and shows the two environment variables to set before starting the game. An "Attach" action in the IDE starts the launcher's `renpy.sh` with them already set. The game connects as soon as it starts. Nothing in the project changes.
+
+A game whose start command cannot be given environment variables (for example a packaged build started by double-click) would need the hook copied into its `game/`. That is a manual "Install debug hook" action, never automatic. The file stays inert without `RENPY_IDE_DEBUG`, and it declares `build.classify("game/0000_ide_debug.rpy*", None)` so `distribute` never ships it.
+
+### 6.6 What rpydb contributes
+
+- **Kept:** the launch model (a drop-in `python early` script, an untouched game startup, wait for the debugger before story code runs), `.rpy` breakpoints via `co_filename`, and the single-thread view of the game.
+- **Improved:** the drop-in no longer has to be copied into `game/` and removed afterwards, because `RENPY_SEARCHPATH` loads it from outside the project.
+- **Replaced:** the Python 2 `sys.settrace` tracer and the hand-written DAP server (its `librpydb` submodule is not checked out locally anyway). pydevd does the same job on Ren'Py 8's Python 3.12 and gives PyCharm's full debugger UI for free.
+
+## 7. Phases
+
+**v0.1 — SDK and run**
+SDK registry, download, locate, Python SDK bridge, project detection, Run / Warp / Lint configurations, traceback hyperlinks, `.rpy` file type with basic lexer highlighting.
+
+**v0.2 — the language**
+Parser, structure view, folding, Enter handler, labels / screens / images / characters / transforms / styles indexed and resolvable, completion, the undefined and duplicate inspections.
+
+**v0.3 — Python and debugging**
+Python injection, store resolve, generated stubs, Debug with `.rpy` Python breakpoints, statement breakpoints, the Ren'Py variables tab.
+
+**v0.4+**
+New-project wizard, translations, story-flow graph, dialogue statistics, attach to a running game (6.5), Distribute.
+
+v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.
+
+## 8. Testing
+
+- Lexer and parser: `ParsingTestCase` golden files. The SDK's `renpy/common/*.rpy`, *The Question* and *Tutorial* must all parse with zero error elements.
+- Resolve, completion, inspections: `BasePlatformTestCase` with small multi-file projects.
+- SDK: the version-index parser is tested against a saved copy of `/dl/`. The downloader is tested against a local HTTP fixture. One manual or nightly end-to-end test downloads 8.6.2, launches `lint` and checks the exit code.
+- Debug: an integration test launches a tiny game with the hook on `RENPY_SEARCHPATH` and a statement breakpoint, asserts that it suspends, and checks that the project directory is unchanged afterwards.
+
+## 9. Checked against Ren'Py 8.6.2 (2026-12-10)
+
+These checks used the macOS SDK from `renpy-8.6.2-sdk.zip` and a three-file test game.
+
+| Question | Finding |
+|---|---|
+| Archive integrity | `checksums.txt` is a PGP-signed text file with `# md5`, `# sha1` and `# sha256` sections, in `<hash> <filename>` lines. The zip's SHA-256 matched. Verifying the PGP signature needs Ren'Py's signing key, which is still to find; until then, check SHA-256 over HTTPS. |
+| SDK layout | Root has `renpy.py`, `renpy.sh`, `renpy.exe`, `renpy.app`, `renpy/`, `lib/`, `launcher/`, `gui/`, `the_question/`, `tutorial/`, `doc/`. `renpy/vc_version.py` has `version = '8.6.2.26112614'`. |
+| Bundled Python | Python 3.12.8. `lib/py3-mac-universal/python`, `lib/py3-linux-x86_64/python`, `lib/py3-windows-x86_64/python.exe`, all sharing the stdlib in `lib/python3.12/`. The stdlib is **`.pyc` only**: PyCharm resolves it through its bundled typeshed stubs, not sources. `renpy/` ships `.py` sources. `unzip` kept the executable bits; Java-side extraction must set them itself. |
+| Trimmed stdlib | `bdb`, `pdb`, `unittest` and `xmlrpc` are missing. pydevd needs `xmlrpc`. With a stdlib shim (6.2), PyCharm 2026.1.2's `pydevd` and `pydevd_pycharm` import fine. |
+| What `renpy.sh` does | Only picks `lib/py3-<platform>/` (`RENPY_PLATFORM` overrides it) and runs the `renpy` binary there. It sets no other environment, so the IDE can start that binary directly with no setup. |
+| Hook outside `game/` | `RENPY_SEARCHPATH=<dir>` adds the directory to `config.searchpath`, and `.rpy` files in it load as game scripts. The hook ran from there, and its `.rpyc` was written there. |
+| Tracer survival | A `sys.settrace` tracer installed in `python early` was still active in `label start`, with 28 events from `game/script.rpy`. |
+| `co_filename` | `game/script.rpy`, relative to the base directory, even with a different working directory. SDK files appear as `renpy/common/…`, and search-path files as absolute paths. |
+| Statement callbacks | `config.statement_callbacks` appended in `python early` persist. The node lookup gives the correct file and line for each statement. |
+| Store pitfall | Code defined in the store during `python early` can break during `clean_stores` at game start. Keep debugger code in modules. |
+| Launcher commands | `run`, `lint`, `compile`, `distribute`, `add_from`, `update_old_game`, `rmpersistent`, `set_project`, `get_projects_directory`. **No command for creating a project**: the new-project flow (`launcher/game/new_project.rpy`, `gui7.rpy`) exists only in the launcher UI. The wizard has to reproduce it or drive `gui7` code directly. |
+
+| **Debugger round trip** | A small test server speaking pydevd's own wire protocol (tab-separated lines; `CMD_VERSION`, `CMD_SET_BREAK` with `python-line`, `CMD_RUN`, `CMD_THREAD_SUSPEND`, `CMD_GET_FRAME`, `CMD_EVALUATE_EXPRESSION`, `CMD_THREAD_RUN`) launched the game through `renpy.sh` with the hook on `RENPY_SEARCHPATH`. The game connected 0.3 s after launch. It stopped at **(1)** a statement breakpoint on `scene` (`game/script.rpy:7`), **(2)** a Python breakpoint inside a `python:` block (`script.rpy:10`, evaluate `counter` → `20`), and **(3)** a Python breakpoint inside a function defined in `init python` (`script.rpy:3`, local `n = 20`, called from the frame at `script.rpy:10`). After a resume of all threads the game exited with code 0. With the working directory set to the project base, `.rpy` frames came back as absolute paths that matched the breakpoint paths with no mapping. |
+| Debugger side effects | pydevd prints `Unable to set tracing for existing threads. Result: 501`: threads that Ren'Py started before `settrace` are not traced. Only Ren'Py's own background threads are affected; game code runs on the main thread. |
+
+Still open:
+1. The same session driven by PyCharm itself instead of a test server: the IDE classes below, path mapping and the frame display.
+2. Whether `PyRemoteDebugProcess` and `PyBreakpointHandlerFactory` are usable from a plugin on PyCharm Community.
+3. A way to send statement breakpoints over the pydevd connection. The test passed them once at startup through `RENPY_IDE_DEBUG`; adding and removing them while the game runs still needs a channel.
+4. Windows and Linux: same layout expected, not run.

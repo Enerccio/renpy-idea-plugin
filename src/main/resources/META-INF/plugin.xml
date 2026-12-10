@@ -1,0 +1,46 @@
+<idea-plugin>
+    <id>com.github.enerccio.renpy</id>
+    <name>Ren'Py Support</name>
+    <vendor>enerccio</vendor>
+    <description><![CDATA[
+    Ren'Py visual novel development in PyCharm:
+    <ul>
+      <li>Ren'Py SDK management: download SDKs from renpy.org (SHA-256 checked) or add existing ones</li>
+      <li>The SDK's bundled Python as the project interpreter</li>
+      <li>Run, Lint, Compile and Warp Here run configurations that start the SDK directly</li>
+      <li>Clickable Ren'Py tracebacks and lint messages; traceback.txt opens after a crash</li>
+      <li>Syntax highlighting for .rpy and .rpym files</li>
+    </ul>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>PythonCore</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType name="Ren'Py" language="RenPy" extensions="rpy;rpym"
+                  implementationClass="com.github.enerccio.renpy.lang.RenpyFileType" fieldName="INSTANCE"/>
+        <fileType name="Ren'Py compiled" extensions="rpyc;rpymc;rpyb"
+                  implementationClass="com.github.enerccio.renpy.lang.RenpyCompiledFileType" fieldName="INSTANCE"/>
+        <lang.parserDefinition language="RenPy" implementationClass="com.github.enerccio.renpy.lang.RenpyParserDefinition"/>
+        <lang.syntaxHighlighterFactory language="RenPy"
+                                       implementationClass="com.github.enerccio.renpy.lang.RenpySyntaxHighlighterFactory"/>
+        <lang.commenter language="RenPy" implementationClass="com.github.enerccio.renpy.lang.RenpyCommenter"/>
+        <lang.braceMatcher language="RenPy" implementationClass="com.github.enerccio.renpy.lang.RenpyBraceMatcher"/>
+        <colorSettingsPage implementation="com.github.enerccio.renpy.lang.RenpyColorSettingsPage"/>
+
+        <projectConfigurable parentId="language" id="com.github.enerccio.renpy.settings" displayName="Ren'Py"
+                             instance="com.github.enerccio.renpy.settings.RenpyConfigurable"/>
+        <postStartupActivity implementation="com.github.enerccio.renpy.project.RenpyStartupActivity"/>
+        <notificationGroup id="Ren'Py" displayType="BALLOON"/>
+
+        <configurationType implementation="com.github.enerccio.renpy.run.RenpyRunConfigurationType"/>
+        <runConfigurationProducer implementation="com.github.enerccio.renpy.run.RenpyRunConfigurationProducer"/>
+        <consoleFilterProvider implementation="com.github.enerccio.renpy.run.RenpyConsoleFilterProvider"/>
+    </extensions>
+
+    <actions>
+        <action id="Renpy.WarpHere" class="com.github.enerccio.renpy.run.RenpyWarpHereAction">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

@@ -1,0 +1,108 @@
+package com.github.enerccio.renpy
+
+import com.github.enerccio.renpy.project.RenpyProjectSettings
+import com.github.enerccio.renpy.run.RenpyCommand
+import com.github.enerccio.renpy.run.RenpyRunConfiguration
+import com.github.enerccio.renpy.run.RenpyRunConfigurationType
+import com.github.enerccio.renpy.run.RenpyRunState
+import com.github.enerccio.renpy.sdk.RenpyPythonSdkBridge
+import com.github.enerccio.renpy.sdk.RenpySdk
+import com.github.enerccio.renpy.sdk.RenpySdkRegistry
+import com.intellij.execution.RunManager
+import com.intellij.execution.configurations.RuntimeConfigurationError
+import com.intellij.execution.executors.DefaultRunExecutor
+import com.intellij.execution.process.CapturingProcessHandler
+import com.intellij.execution.runners.ExecutionEnvironmentBuilder
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Runs against a real, extracted Ren'Py SDK. Skipped unless RENPY_SDK_HOME points at one, e.g.
+ * `RENPY_SDK_HOME=~/.renpy-sdks/renpy-8.6.2-sdk ./gradlew test`.
+ */
+class RenpySdkIntegrationTest : BasePlatformTestCase() {
+    private val sdkHome: Path? = System.getenv("RENPY_SDK_HOME")?.let { Path.of(it) }
+    private var sdk: RenpySdk? = null
+
+    override fun setUp() {
+        super.setUp()
+        if (sdkHome != null) {
+            VfsRootAccess.allowRootAccess(testRootDisposable, sdkHome.toRealPath().toString(), sdkHome.toString())
+            sdk = RenpySdkRegistry.getInstance().add(sdkHome, managed = false)
+        }
+    }
+
+    override fun tearDown() {
+        try {
+            sdk?.let {
+                RenpyPythonSdkBridge.remove(it)
+                RenpySdkRegistry.getInstance().remove(it.name)
+            }
+            RenpyProjectSettings.getInstance(project).sdkName = null
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    private fun configuration(command: RenpyCommand, base: Path): RenpyRunConfiguration {
+        val settings = RunManager.getInstance(project)
+            .createConfiguration("test", RenpyRunConfigurationType.getInstance().factory)
+        return (settings.configuration as RenpyRunConfiguration).also {
+            it.command = command
+            it.gameBase = base.toString()
+        }
+    }
+
+    fun testRegistryReadsVersion() {
+        val sdk = sdk ?: return
+        assertTrue(sdk.isValid)
+        assertTrue(sdk.version, sdk.version.matches(Regex("""\d+\.\d+\.\d+""")))
+        assertEquals("Ren'Py ${sdk.version}", sdk.name)
+    }
+
+    fun testConfigurationNeedsAnSdk() {
+        val base = (sdkHome ?: return).resolve("the_question")
+        RenpyProjectSettings.getInstance(project).sdkName = null
+        assertThrows(RuntimeConfigurationError::class.java) { configuration(RenpyCommand.LINT, base).checkConfiguration() }
+        RenpyProjectSettings.getInstance(project).sdkName = sdk!!.name
+        configuration(RenpyCommand.LINT, base).checkConfiguration()
+    }
+
+    fun testLintTheQuestionThroughTheRunConfiguration() {
+        val sdk = sdk ?: return
+        // Lint a copy, so the SDK folder is not modified.
+        val base = Files.createTempDirectory("the_question")
+        sdk.home.resolve("the_question").toFile().copyRecursively(base.toFile(), overwrite = true)
+        try {
+            RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+            val config = configuration(RenpyCommand.LINT, base)
+            val env = ExecutionEnvironmentBuilder.create(project, DefaultRunExecutor.getRunExecutorInstance(), config).build()
+            val cmd = (config.getState(env.executor, env) as RenpyRunState).buildCommandLine()
+            assertEquals(sdk.launcher.toString(), cmd.exePath)
+            assertEquals(listOf(base.toString(), "lint"), cmd.parametersList.list)
+
+            val output = CapturingProcessHandler(cmd).runProcess(180_000)
+            assertFalse("lint timed out", output.isTimeout)
+            assertEquals(output.stdout + output.stderr, 0, output.exitCode)
+            assertTrue(output.stdout, output.stdout.contains("Statistics") || Files.exists(base.resolve("lint.txt")))
+        } finally {
+            base.toFile().deleteRecursively()
+        }
+    }
+
+    fun testWarpIsPassedToRun() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        val config = configuration(RenpyCommand.RUN, sdk.home.resolve("the_question")).also { it.warp = "game/script.rpy:10" }
+        config.checkConfiguration()
+        val env = ExecutionEnvironmentBuilder.create(project, DefaultRunExecutor.getRunExecutorInstance(), config).build()
+        val cmd = (config.getState(env.executor, env) as RenpyRunState).buildCommandLine()
+        assertEquals(listOf(sdk.home.resolve("the_question").toString(), "run", "--warp", "game/script.rpy:10"), cmd.parametersList.list)
+    }
+
+    // RenpyPythonSdkBridge is not covered here: in unit tests PyCharm cannot locate its Python
+    // helpers ("python-ce/lib/modules should be lib directory"), so no interpreter can be
+    // introspected. It is checked in a sandbox IDE (./gradlew runIde) instead.
+}
