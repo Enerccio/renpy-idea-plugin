@@ -109,6 +109,9 @@ object RenpyCompletionVariants {
             RenpyRefKind.TRANSFORM -> keys(RenpyIndexKeys.TRANSFORMS).map { LookupElementBuilder.create(it).withIcon(AllIcons.Nodes.Function).withTypeText("transform") }
             RenpyRefKind.TRANSITION -> keys(RenpyIndexKeys.STORE).filter { '.' !in it }.map { LookupElementBuilder.create(it).withTypeText("store") }
             RenpyRefKind.IMAGE -> {
+                // Past the tag, attributes are completed one word at a time (RenpyCompletionContributor).
+                val typed = ref.text.substringBefore(com.intellij.codeInsight.completion.CompletionUtilCore.DUMMY_IDENTIFIER_TRIMMED)
+                if (typed.trim().contains(' ')) return emptyList()
                 val names = linkedSetOf<String>()
                 for (tag in RenpyIndex.allKeys(RenpyIndexKeys.IMAGES, project)) {
                     RenpyIndex.find(RenpyIndexKeys.IMAGES, tag, project).mapNotNullTo(names) { it.name }

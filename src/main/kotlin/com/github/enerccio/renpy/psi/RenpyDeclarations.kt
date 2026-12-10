@@ -143,6 +143,11 @@ class RenpyDeclaration : StubBasedPsiElementBase<RenpyDeclarationStub>, StubBase
         var sawAssign = false
         while (node != null) {
             val t = node.elementType
+            // A define/default value is wrapped in PYTHON_CODE: look inside it.
+            if (sawAssign && t == RenpyElementTypes.PYTHON_CODE) {
+                node = node.firstChildNode
+                continue
+            }
             if (t == RenpyTokenTypes.OPERATOR && node.text == "=") sawAssign = true
             else if (sawAssign && t == RenpyTokenTypes.IDENTIFIER) {
                 val next = PsiTreeUtil.skipWhitespacesAndCommentsForward(node.psi)

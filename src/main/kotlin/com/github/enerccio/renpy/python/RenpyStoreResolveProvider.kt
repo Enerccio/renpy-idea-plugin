@@ -7,6 +7,10 @@ import com.github.enerccio.renpy.psi.RenpyDeclaration
 import com.github.enerccio.renpy.psi.RenpyPythonCode
 import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.psi.PsiElement
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
+import com.github.enerccio.renpy.psi.RenpyElementTypes
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.QualifiedName
 import com.jetbrains.python.psi.PyClass
@@ -32,29 +36,134 @@ class RenpyStoreResolveProvider : PyReferenceResolveProvider {
     override fun resolveName(element: PyQualifiedExpression, context: TypeEvalContext): List<RatedResolveResult> {
         if (element.isQualified) return emptyList()
         val name = element.referencedName ?: return emptyList()
-        if (renpyHost(element) == null) return emptyList()
+        val host = renpyHost(element) ?: return emptyList()
+        screenLocal(host, name)?.let { return listOf(RatedResolveResult(RatedResolveResult.RATE_NORMAL, it)) }
         storeDeclarations(element, name).takeIf { it.isNotEmpty() }?.let { found ->
             return found.map { RatedResolveResult(RatedResolveResult.RATE_NORMAL, it) }
         }
-        return defaultStore(element)?.multiResolveName(name).orEmpty()
+        val builtins = defaultStore(element)?.multiResolveName(name).orEmpty()
             .mapNotNull { it.element?.let { e -> RatedResolveResult(RatedResolveResult.RATE_LOW, e) } }
+        if (builtins.isNotEmpty()) return builtins
+        namedStore(element, name)?.let { return listOf(RatedResolveResult(RatedResolveResult.RATE_LOW, it)) }
+        return runtimeStoreNames(element, name).map { RatedResolveResult(RatedResolveResult.RATE_LOW, it) }
+    }
+
+    /**
+     * Names Ren'Py itself puts into the store while it starts or runs (`renpy.store._test = ...`,
+     * `renpy.store._history_list = ...`): the targets of those assignments in the SDK's `renpy` package.
+     */
+    private fun runtimeStoreNames(element: PsiElement, name: String): List<PsiElement> {
+        val store = defaultStore(element) ?: return emptyList()
+        val renpyDir = store.containingDirectory ?: return emptyList()
+        val assignments = CachedValuesManager.getCachedValue(renpyDir) {
+            val found = HashMap<String, MutableList<Pair<com.intellij.openapi.vfs.VirtualFile, Int>>>()
+            val pattern = Regex("""renpy\.store\.([A-Za-z_][A-Za-z_0-9]*)\s*=[^=]""")
+            com.intellij.openapi.vfs.VfsUtilCore.iterateChildrenRecursively(renpyDir.virtualFile, null) { file ->
+                if (!file.isDirectory && file.extension == "py") {
+                    val text = runCatching { com.intellij.openapi.vfs.VfsUtilCore.loadText(file) }.getOrNull()
+                    if (text != null) for (m in pattern.findAll(text)) {
+                        found.getOrPut(m.groupValues[1]) { mutableListOf() }.add(file to m.range.first + "renpy.store.".length)
+                    }
+                }
+                true
+            }
+            CachedValueProvider.Result.create(found as Map<String, List<Pair<com.intellij.openapi.vfs.VirtualFile, Int>>>, PsiModificationTracker.MODIFICATION_COUNT)
+        }
+        val psiManager = com.intellij.psi.PsiManager.getInstance(element.project)
+        // The first assignment of each file is enough to navigate to.
+        return assignments[name].orEmpty().distinctBy { it.first }.mapNotNull { (file, offset) ->
+            psiManager.findFile(file)?.findElementAt(offset)
+                ?.let { PsiTreeUtil.getParentOfType(it, com.jetbrains.python.psi.PyTargetExpression::class.java, false) }
+        }
+    }
+
+    /**
+     * Inside a screen, Python sees names that screen language binds: the variables of enclosing
+     * `for` statements, then the screen's parameters and its `default` statements. Returns the
+     * statement that binds [name].
+     */
+    private fun screenLocal(host: RenpyPythonCode, name: String): PsiElement? {
+        var e: PsiElement? = host.parent
+        while (e != null && e !is com.intellij.psi.PsiFile) {
+            if (e is RenpyDeclaration && e.kind == RenpyDeclKind.SCREEN) {
+                val header = e.text.substringBefore('\n')
+                val params = Regex("""\((.*)\)""").find(header)?.groupValues?.get(1).orEmpty()
+                if (params.split(',').any { it.trim().removePrefix("**").removePrefix("*").substringBefore('=').trim() == name }) return e
+                val defaults = Regex("""(?m)^\s*default\s+([A-Za-z_][A-Za-z_0-9]*)\s*=""").findAll(e.text)
+                if (defaults.any { it.groupValues[1] == name }) return e
+                return null
+            }
+            if (e.node.elementType != RenpyElementTypes.BLOCK) {
+                val header = e.text.substringBefore('\n')
+                val targets = Regex("""^\s*for\s+(.+?)\s+in\s""").find(header)?.groupValues?.get(1)
+                if (targets != null && targets.split(',', '(', ')').any { it.trim() == name }) return e
+            }
+            e = e.parent
+        }
+        return null
+    }
+
+    /** `gui`, `build`, ...: a store namespace that store names are declared in (`define gui.x`, `init python in build`). */
+    private fun namedStore(element: PsiElement, name: String): PsiElement? {
+        val project = element.project
+        val namespaces = CachedValuesManager.getManager(project).getCachedValue(project) {
+            val result = RenpyIndex.allKeys(RenpyIndexKeys.STORE, project).mapNotNullTo(HashSet()) { key ->
+                key.substringBefore('.', "").takeIf { it.isNotEmpty() }
+            }
+            CachedValueProvider.Result.create(result, PsiModificationTracker.MODIFICATION_COUNT)
+        }
+        if (name !in namespaces) return null
+        // The key list can hold keys whose files are gone: take the first with a declaration.
+        return RenpyIndex.allKeys(RenpyIndexKeys.STORE, project).asSequence()
+            .filter { it.startsWith("$name.") }
+            .firstNotNullOfOrNull { RenpyIndex.find(RenpyIndexKeys.STORE, it, project).firstOrNull() }
     }
 
     companion object {
         /** The Ren'Py code an injected Python element belongs to, or null if it is not one. */
-        fun renpyHost(element: PsiElement): RenpyPythonCode? =
-            InjectedLanguageManager.getInstance(element.project).getInjectionHost(element) as? RenpyPythonCode
+        /**
+         * The Ren'Py code [element] is written in. A file's Python is one injected document over
+         * many hosts, and `getInjectionHost` names only the first: map [element]'s own offset back.
+         */
+        fun renpyHost(element: PsiElement): RenpyPythonCode? {
+            val ilm = InjectedLanguageManager.getInstance(element.project)
+            val first = ilm.getInjectionHost(element) as? RenpyPythonCode ?: return null
+            val offset = ilm.injectedToHost(element, element.textRange.startOffset)
+            val leaf = first.containingFile.findElementAt(offset) ?: return first
+            return PsiTreeUtil.getParentOfType(leaf, RenpyPythonCode::class.java, false) ?: first
+        }
 
         private fun storeDeclarations(element: PsiElement, name: String): List<PsiElement> {
             val ownFile = element.containingFile
             return RenpyIndex.find(RenpyIndexKeys.STORE, name, element.project).mapNotNull { decl ->
-                if (decl.kind == RenpyDeclKind.PYTHON) pythonElement(decl)?.takeIf { it.containingFile != ownFile } ?: decl.takeIf { pythonElement(it) == null }
-                else decl
+                val python = pythonElement(decl)
+                when {
+                    python == null -> decl
+                    // The fragment's own file is one Python module: Python resolves those names itself.
+                    python.containingFile == ownFile -> null
+                    else -> python
+                }
             }
         }
 
-        /** The Python function, class or assignment target that a PYTHON store declaration stands for. */
+        /**
+         * The Python element a store declaration stands for: the function, class or assignment
+         * target of a name bound in a python block, or the target of a `define`/`default`, whose
+         * value is injected as that assignment.
+         */
         fun pythonElement(decl: RenpyDeclaration): PsiElement? {
+            if (decl.kind == RenpyDeclKind.DEFINE || decl.kind == RenpyDeclKind.DEFAULT) {
+                val value = PsiTreeUtil.getChildOfType(decl, RenpyPythonCode::class.java) ?: return null
+                val leaf = InjectedLanguageManager.getInstance(decl.project)
+                    .findInjectedElementAt(decl.containingFile, value.textRange.startOffset) ?: return null
+                val assignment = PsiTreeUtil.getParentOfType(leaf, com.jetbrains.python.psi.PyAssignmentStatement::class.java, com.jetbrains.python.psi.PyAugAssignmentStatement::class.java)
+                return when (assignment) {
+                    is com.jetbrains.python.psi.PyAssignmentStatement -> assignment.targets.firstOrNull()
+                    is com.jetbrains.python.psi.PyAugAssignmentStatement -> assignment.target
+                    else -> null
+                }
+            }
+            if (decl.kind != RenpyDeclKind.PYTHON) return null
             val id = decl.nameIdentifier ?: return null
             val leaf = InjectedLanguageManager.getInstance(decl.project)
                 .findInjectedElementAt(decl.containingFile, id.textRange.startOffset) ?: return null

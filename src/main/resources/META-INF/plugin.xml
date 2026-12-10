@@ -16,8 +16,10 @@
       <li>Structure view, folding and auto-indent after a colon</li>
       <li>Inspections for undefined labels, screens and names, and for labels, defaults and
           defines declared twice</li>
-      <li>Python code insight inside python blocks and $ lines, with store names resolved across
-          files and to Ren'Py's built-ins</li>
+      <li>Python code insight inside python blocks, $ lines and define/default values, with store
+          names resolved across files, inside screens and to Ren'Py's built-ins</li>
+      <li>Completion for statements, screen language, ATL, style properties, image attributes,
+          text tags and [variables], with the words taken from the project's own Ren'Py SDK</li>
       <li>Debugging: Python breakpoints in .rpy files and breakpoints on any Ren'Py statement,
           with the store's variables at each stop. Nothing is added to the game.</li>
       <li>New Project: a Ren'Py game made by the selected SDK's own template, with resolution and colours</li>
@@ -43,6 +45,7 @@
 
         <stubElementTypeHolder class="com.github.enerccio.renpy.psi.RenpyStubTypes"/>
         <multiHostInjector implementation="com.github.enerccio.renpy.python.RenpyPythonInjector"/>
+        <completion.contributor language="RenPy" implementationClass="com.github.enerccio.renpy.completion.RenpyCompletionContributor"/>
         <annotator language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyAnnotator"/>
         <lang.foldingBuilder language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyFoldingBuilder"/>
         <lang.psiStructureViewFactory language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyStructureViewFactory"/>

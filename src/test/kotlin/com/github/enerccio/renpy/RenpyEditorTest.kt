@@ -52,7 +52,8 @@ class RenpyEditorTest : BasePlatformTestCase() {
 
     fun testAnnotatorColorsNames() {
         myFixture.configureByText("a.rpy", "define e = Character(\"E\")\nlabel start:\n    e \"hi\"\n    jump start\n")
-        val infos = myFixture.doHighlighting().filter { it.forcedTextAttributesKey != null }
+        // Only the plugin's own colours: the define's value is Python and highlighted as such.
+        val infos = myFixture.doHighlighting().filter { it.forcedTextAttributesKey?.externalName?.startsWith("RENPY_") == true }
             .map { "${myFixture.editor.document.getText(com.intellij.openapi.util.TextRange(it.startOffset, it.endOffset))}=${it.forcedTextAttributesKey.externalName}" }
         assertEquals(
             listOf("e=RENPY_CHARACTER", "start=RENPY_LABEL_DECLARATION", "e=RENPY_CHARACTER", "start=RENPY_LABEL_REFERENCE"),

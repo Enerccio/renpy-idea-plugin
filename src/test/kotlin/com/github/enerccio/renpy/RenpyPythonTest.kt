@@ -80,13 +80,57 @@ class RenpyPythonTest : BasePlatformTestCase() {
             "game/script.rpy",
             "label start:\n    \$ score += bonus()\n    \$ hero = Character(\"Hero\")\n    \$ nowhere()\n",
         )
+        // A default's value is injected as `score = 0`: the name resolves to that Python target.
         val score = resolveIn(file, "score")
-        assertTrue("$score", score is com.github.enerccio.renpy.psi.RenpyDeclaration && score.name == "score")
+        assertTrue("$score", score is PyTargetExpression && score.name == "score")
+        assertEquals("vars.rpy", InjectedLanguageManager.getInstance(project).getTopLevelFile(score!!).name)
         val bonus = resolveIn(file, "bonus")
         assertTrue("$bonus", bonus is PyFunction)
         assertEquals("vars.rpy", InjectedLanguageManager.getInstance(project).getTopLevelFile(bonus!!).name)
         val character = resolveIn(file, "Character")
         assertTrue("$character", character is com.jetbrains.python.psi.PyClass)
         assertNull(resolveIn(file, "nowhere"))
+    }
+
+    fun testDefineValueIsPythonWithItsType() {
+        myFixture.addFileToProject("renpy/__init__.py", "")
+        myFixture.addFileToProject("renpy/minstore.py", "class Character(object):\n    def __init__(self, name, **kw):\n        self.name = name\n    def predict(self, what):\n        pass\n")
+        myFixture.addFileToProject("renpy/defaultstore.py", "from renpy.minstore import *\n")
+        myFixture.addFileToProject("game/characters.rpy", "define e = Character(\"Eileen\", color=\"#c8ffc8\")\n")
+        myFixture.configureByText("script.rpy", "label start:\n    \$ e.<caret>\n")
+        myFixture.completeBasic()
+        val items = myFixture.lookupElementStrings.orEmpty()
+        assertTrue(items.toString(), "predict" in items && "name" in items)
+    }
+
+    fun testDefineValueIsInjected() {
+        myFixture.configureByText("a.rpy", "define config.name = _(\"My game\")\ndefine -2 gui.size += 1\n")
+        val py = injectedAt("_(")
+        assertEquals("config.name = _(\"My game\")\ngui.size += 1\n", py.text)
+    }
+
+    fun testScreenLanguageNamesAndNamedStores() {
+        myFixture.addFileToProject("game/gui.rpy", "define gui.slot_cols = 3\ninit python in build:\n    name = \"x\"\n")
+        val file = myFixture.addFileToProject(
+            "game/screens.rpy",
+            "screen slots(title, page=1):\n    default chosen = None\n    for i in range(gui.slot_cols):\n" +
+                "        \$ slot = i + page\n        \$ build.name = title\n    \$ picked = chosen\n    \$ cols = gui.slot_cols\n",
+        )
+        assertTrue(resolveIn(file, "i + page")?.text.orEmpty().startsWith("for i in"))
+        assertTrue(resolveIn(file, "page\n")?.text.orEmpty().startsWith("screen slots"))
+        assertTrue(resolveIn(file, "title\n")?.text.orEmpty().startsWith("screen slots"))
+        assertTrue(resolveIn(file, "chosen\n")?.text.orEmpty().startsWith("screen slots"))
+        val gui = resolveIn(file, "gui.slot_cols\n")
+        val build = resolveIn(file, "build.name")
+        assertTrue("gui=$gui build=$build", gui != null && build != null)
+    }
+
+    fun testNamesRenpyPutsIntoTheStore() {
+        myFixture.addFileToProject("renpy/__init__.py", "")
+        myFixture.addFileToProject("renpy/defaultstore.py", "")
+        myFixture.addFileToProject("renpy/main.py", "import renpy\ndef run():\n    renpy.store._test = object()\n")
+        val file = myFixture.addFileToProject("game/t.rpy", "label start:\n    \$ _test.timeout = 2.0\n")
+        val target = resolveIn(file, "_test")
+        assertTrue("$target", target is PyTargetExpression && target.containingFile.name == "main.py")
     }
 }

@@ -15,8 +15,23 @@ import com.intellij.psi.util.PsiTreeUtil
  * the following lines keep the block's full indentation ([baseIndent] columns).
  */
 class RenpyPythonCode(node: ASTNode) : ASTWrapperPsiElement(node), PsiLanguageInjectionHost {
-    /** `$ code` rather than a block. */
-    val isLine: Boolean get() = parent?.node?.elementType == RenpyElementTypes.PYTHON_LINE
+    /** `$ code` or a `define`/`default` value, rather than a block. */
+    val isLine: Boolean get() = parent?.node?.elementType == RenpyElementTypes.PYTHON_LINE || isValue
+
+    /** The value of a `define` or `default`. */
+    val isValue: Boolean get() = parent is RenpyDeclaration
+
+    /**
+     * For a `define`/`default` value: the Python before it that makes it a statement, from the
+     * name to the operator (`e = `, `config.name = `, `x += `).
+     */
+    val valuePrefix: String?
+        get() {
+            val decl = parent as? RenpyDeclaration ?: return null
+            val name = decl.nameIdentifier ?: return null
+            return containingFile.viewProvider.contents.subSequence(name.textRange.startOffset, textRange.startOffset)
+                .toString().replace(Regex("\\s+"), " ")
+        }
 
     /** The column the block's code starts at (0 for a `$` line, which is one line anyway). */
     val baseIndent: Int
@@ -63,7 +78,11 @@ class RenpyPythonCode(node: ASTNode) : ASTWrapperPsiElement(node), PsiLanguageIn
     override fun isValidHost(): Boolean = true
 
     override fun updateText(text: String): PsiLanguageInjectionHost {
-        val dummy = if (isLine) "$$text\n" else "init python:\n" + " ".repeat(baseIndent) + text + "\n"
+        val dummy = when {
+            isValue -> "define " + (valuePrefix ?: "_ = ") + text + "\n"
+            isLine -> "$$text\n"
+            else -> "init python:\n" + " ".repeat(baseIndent) + text + "\n"
+        }
         val file = RenpyElementFactory.createFile(project, dummy)
         val replacement = PsiTreeUtil.findChildOfType(file, RenpyPythonCode::class.java)
             ?: throw IllegalStateException("Could not re-parse Python code")

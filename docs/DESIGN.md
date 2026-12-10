@@ -111,11 +111,13 @@ Rename covers labels, screens, characters, transforms and styles, including the 
 - **Cross-file store.** Ren'Py's `store` is one namespace spread over all files. A custom resolve provider (`Pythonid.pyReferenceResolveProvider`) falls back to `RenpyStoreVarIndex` for names unresolved inside injected fragments, and a `PyTypeProvider` gives `define`/`default` names the type of their right-hand side. **This is the part with the most risk; prototype it early.** If the extension points are not enough, the fallback is to suppress "unresolved reference" in injected fragments and provide our own completion.
 - **Interpreter.** The Python SDK of the project is the Python bundled inside the Ren'Py SDK (section 5.4). Stdlib, `renpy.*` and the exact language version then resolve with no extra setup. Compiled modules (`.so`) are covered by PyCharm's own skeletons, which the plugin makes work on that interpreter (section 9, "PyCharm skeletons"); separate `.pyi` stubs are not needed.
 - **As built (v0.3).** One injection per file covers every `python:` block and `$` line (`RenpyPythonInjector`); each block's indentation is removed. `RenpyStoreResolveProvider` resolves names a fragment does not define to store declarations from any file (a Python name of another file resolves to its Python element) and then to `renpy/defaultstore.py`. Not yet: injection into `define`/`default` values and other expressions, and types for `define`/`default` names.
+- **As built (v0.5).** A `define`/`default` value is a `PYTHON_CODE` host too, injected with its name as a prefix (`e = Character(...)`, `x += 1`), so the value is checked as Python and the name gets the value's type: a `define` or `default` of another file resolves to that assignment's target. The resolver also knows names that screen language binds (the screen's parameters, its `default`s and enclosing `for` variables), store namespaces (`gui`, `build`) and names Ren'Py assigns into the store at runtime (`renpy.store._test = ...` in the SDK's `renpy` package). Because a file's Python is one document over many hosts, the host of a name is found from its offset, not from `getInjectionHost`, which names only the first.
 
 ### 4.6 Editor, completion, inspections
 
 - **Editor:** lexer highlighting plus an annotator for semantic colors. Folding of blocks and dialogue runs ("fold all dialogue" shows a skeleton of the story). Structure view. Enter / Backspace handlers that follow Ren'Py's indentation. Commenter, brace and quote matching, and spell checking limited to dialogue and menu choices. No full formatter in v1: a formatter for an indentation-sensitive language is high risk for little gain. "Normalize indentation" is an action instead.
 - **Completion by context:** labels after `jump`/`call`, image tags and then valid attributes after `show`/`scene`, transitions after `with`, transforms after `at`, screens after `use`, characters at statement start, displayables and properties inside `screen`, ATL properties, text tags after `{`, store names after `[`.
+- **Completion as built (v0.5).** Declared names (labels, screens, images, ...) are completed by their references. Everything else comes from `RenpyCompletionContributor`, which works out the block's context the way the parser does (script, screen, ATL, style), and from a vocabulary listed from the project's SDK itself: `renpy_vocabulary.py` runs on the SDK's Python, imports Ren'Py and reads its registries (the statement trie and `register_statement` calls, screen language parsers and their properties, style prefixes, ATL properties, warpers and keywords, text tags). The result is cached per SDK version; a copy for 8.6.2 is bundled for when no SDK is set. Image attributes come from the images index and image files with the same tag, and from `layeredimage` attributes.
 - **Inspections:**
   - undefined label, screen, transform or character → error, with "create" quick fixes
   - undefined image (no declaration and no file) → warning
@@ -279,7 +281,10 @@ Python injection, store resolve, generated stubs, Debug with `.rpy` Python break
 **v0.4 — create, attach, ship**
 New-project wizard (5.5), Ren'Py Debug Server and attach (6.5), Distribute as a Run configuration command, with a notification that links to the output folder.
 
-**v0.5+**
+**v0.5 — completion**
+Statements, screen language, ATL, style properties, image attributes, text tags and `[variables]` from a vocabulary listed from the SDK; Python in `define`/`default` values, with their types.
+
+**v0.6+**
 Translations, story-flow graph, dialogue statistics.
 
 v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.

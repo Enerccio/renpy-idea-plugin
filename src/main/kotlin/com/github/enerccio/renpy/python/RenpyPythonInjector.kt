@@ -29,7 +29,9 @@ class RenpyPythonInjector : MultiHostInjector {
                 val last = i == ranges.size - 1
                 // The host does not include the line break after its last line.
                 val suffix = if (last && !h.text.endsWith("\n")) "\n" else null
-                registrar.addPlace(null, suffix, h, range)
+                // A define/default value becomes the assignment it stands for: `e = Character(...)`.
+                val prefix = if (i == 0) h.valuePrefix else null
+                registrar.addPlace(prefix, suffix, h, range)
             }
         }
         registrar.doneInjecting()

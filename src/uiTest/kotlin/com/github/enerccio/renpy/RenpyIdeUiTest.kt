@@ -494,6 +494,74 @@ class RenpyIdeUiTest {
     }
 
     @Test
+    fun ta_completionVocabularyAndPythonNames() {
+        // The vocabulary is listed from the project's own SDK in the background.
+        val vocabulary = waitFor("vocabulary from the SDK", 120_000) {
+            js(
+                """
+                var sdk = project.getService(K("com.github.enerccio.renpy.project.RenpyProjectSettings")).getSdk();
+                var v = app.getService(K("com.github.enerccio.renpy.completion.RenpyVocabularyService")).forSdk(sdk);
+                v == null ? "" : (v.getVersion() + " screen=" + v.getScreen().size() + " textbutton=" + v.getScreen().containsKey("textbutton") + " warpers=" + v.getAtl_warpers().size());
+                """.trimIndent(),
+            ).takeIf { it.isNotEmpty() }
+        }
+        println("vocabulary: $vocabulary")
+        assertTrue(vocabulary, vocabulary.startsWith("8.6.2 ") && vocabulary.contains("textbutton=true"))
+
+        val attributes = js(
+            """
+            var holder = [""];
+            app.runReadAction(new java.lang.Runnable({ run: function () {
+                holder[0] = String(K("com.github.enerccio.renpy.completion.RenpyCompletionContributor").getField("Companion").get(null)
+                    .imageAttributes("sylvie", project));
+            } }));
+            holder[0];
+            """.trimIndent(),
+        )
+        println("sylvie attributes: $attributes")
+        assertTrue(attributes, attributes.contains("smile") && attributes.contains("green"))
+
+        // Names in the game's Python (blocks, $ lines, define/default values) that resolve nowhere.
+        val unresolved = js(
+            """
+            var holder = [""];
+            app.runReadAction(new java.lang.Runnable({ run: function () {
+                var ilm = com.intellij.lang.injection.InjectedLanguageManager.getInstance(project);
+                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game");
+                var out = new java.util.TreeSet();
+                var kids = base.getChildren();
+                for (var i = 0; i < kids.length; i++) {
+                    if (!String(kids[i].getName()).endsWith(".rpy")) continue;
+                    var file = com.intellij.psi.PsiManager.getInstance(project).findFile(kids[i]);
+                    var hosts = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(file, K("com.github.enerccio.renpy.psi.RenpyPythonCode"));
+                    var seen = new java.util.HashSet();
+                    var it = hosts.iterator();
+                    while (it.hasNext()) {
+                        var files = ilm.getInjectedPsiFiles(it.next());
+                        if (files == null) continue;
+                        for (var j = 0; j < files.size(); j++) {
+                            var py = files.get(j).getFirst();
+                            if (!seen.add(py)) continue;
+                            var refs = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(py, K("com.jetbrains.python.psi.PyReferenceExpression"));
+                            var r = refs.iterator();
+                            while (r.hasNext()) {
+                                var ref = r.next();
+                                if (ref.isQualified()) continue;
+                                if (ref.getReference().multiResolve(false).length == 0) out.add(kids[i].getName() + ":" + ref.getName());
+                            }
+                        }
+                    }
+                }
+                holder[0] = String(out);
+            } }));
+            holder[0];
+            """.trimIndent(),
+        )
+        println("unresolved Python names: $unresolved")
+        assertEquals("[]", unresolved)
+    }
+
+    @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")
         val result = js(

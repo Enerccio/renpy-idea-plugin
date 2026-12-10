@@ -488,6 +488,15 @@ class RenpyParser : PsiParser {
         advance()
         skipPriority()
         if (!parseName(E.NAME)) b.error("Name expected")
+        // The value is Python (`= expr`, `+= expr`, `|= expr`); it hosts injected Python.
+        if (at(T.OPERATOR) && tokenText() in setOf("=", "+=", "|=")) {
+            advance()
+            if (!atLineEnd()) {
+                val code = b.mark()
+                consumeRestOfLine()
+                code.done(E.PYTHON_CODE)
+            }
+        }
         finishStatement(m, type, indent, Ctx.GENERIC)
     }
 
