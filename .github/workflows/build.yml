@@ -38,8 +38,10 @@ jobs:
         if: steps.renpy-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/renpy-sdk
-          curl -fsSL -o /tmp/renpy.tar.bz2 "https://www.renpy.org/dl/${RENPY_VERSION}/renpy-${RENPY_VERSION}-sdk.tar.bz2"
-          tar -xjf /tmp/renpy.tar.bz2 -C ~/renpy-sdk
+          curl -fsSL -o /tmp/renpy.zip "https://www.renpy.org/dl/${RENPY_VERSION}/renpy-${RENPY_VERSION}-sdk.zip"
+          unzip -q /tmp/renpy.zip -d ~/renpy-sdk
+          # The zip does not keep the executable bits (the plugin restores them the same way).
+          chmod +x ~/renpy-sdk/renpy-${RENPY_VERSION}-sdk/renpy.sh ~/renpy-sdk/renpy-${RENPY_VERSION}-sdk/lib/py3-*/*
 
       - name: Build and test
         run: RENPY_SDK_HOME=~/renpy-sdk/renpy-${RENPY_VERSION}-sdk ./gradlew buildPlugin test --console=plain
