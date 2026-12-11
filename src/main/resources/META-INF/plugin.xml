@@ -60,6 +60,7 @@
         <lang.foldingBuilder language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyFoldingBuilder"/>
         <lang.psiStructureViewFactory language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyStructureViewFactory"/>
         <enterHandlerDelegate implementation="com.github.enerccio.renpy.editor.RenpyEnterHandler"/>
+        <backspaceHandlerDelegate implementation="com.github.enerccio.renpy.editor.RenpyBackspaceHandler"/>
         <lang.findUsagesProvider language="RenPy" implementationClass="com.github.enerccio.renpy.resolve.RenpyFindUsagesProvider"/>
         <additionalLibraryRootsProvider implementation="com.github.enerccio.renpy.index.RenpySdkLibraryProvider"/>
         <localInspection language="RenPy" shortName="RenpyUndefinedReference" groupName="Ren'Py"

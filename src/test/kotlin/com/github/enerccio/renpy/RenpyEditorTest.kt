@@ -19,6 +19,26 @@ class RenpyEditorTest : BasePlatformTestCase() {
         assertEquals("label start:\n    \"a\" # note:\n    \n", myFixture.editor.document.text)
     }
 
+    fun testBackspaceGoesBackOneBlockLevel() {
+        myFixture.configureByText("a.rpy", "label start:\n    menu:\n        \"A\":\n            jump a\n            <caret>\n")
+        myFixture.type("\b")
+        assertEquals("label start:\n    menu:\n        \"A\":\n            jump a\n        \n", myFixture.editor.document.text)
+        myFixture.type("\b")
+        assertEquals("label start:\n    menu:\n        \"A\":\n            jump a\n    \n", myFixture.editor.document.text)
+        myFixture.type("\b")
+        assertEquals("label start:\n    menu:\n        \"A\":\n            jump a\n\n", myFixture.editor.document.text)
+    }
+
+    fun testBackspaceAfterTextDeletesOneCharacter() {
+        // After text Backspace is ordinary; in indentation off a level it goes to the enclosing block's.
+        myFixture.configureByText("a.rpy", "label start:\n    e \"hi\"  <caret>\n")
+        myFixture.type("\b")
+        assertEquals("label start:\n    e \"hi\" \n", myFixture.editor.document.text)
+        myFixture.configureByText("b.rpy", "label start:\n      <caret>\n")
+        myFixture.type("\b")
+        assertEquals("label start:\n\n", myFixture.editor.document.text)
+    }
+
     fun testFoldsBlocks() {
         myFixture.configureByText("a.rpy", "label start:\n    menu:\n        \"A\":\n            return\n\nlabel b:\n    return\n")
         val folds = RenpyFoldingBuilder().buildFoldRegions(myFixture.file, myFixture.editor.document, false)
