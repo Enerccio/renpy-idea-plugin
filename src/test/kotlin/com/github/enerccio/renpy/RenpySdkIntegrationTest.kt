@@ -321,6 +321,25 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         }
     }
 
+    /** A lint report the plugin's own inspection already shows on that line is not shown again. */
+    fun testLintDoesNotRepeatThePluginsReports() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        myFixture.enableInspections(com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection())
+        val file = myFixture.configureByText(
+            "script.rpy",
+            "image known = \"known.png\"\nlabel x:\n    show sylvie purple\n    show known\n    scene black with fade2\n",
+        )
+        val document = myFixture.editor.document
+        fun line(n: Int) = com.intellij.openapi.util.TextRange(document.getLineStartOffset(n - 1), document.getLineEndOffset(n - 1))
+        val shown = com.github.enerccio.renpy.inspection.RenpyLintAnnotator.Companion::shownByPlugin
+        assertTrue(shown(file, line(3), "'sylvie purple' is not an image."))
+        assertTrue(shown(file, line(5), "Could not evaluate 'fade2', in a with statement."))
+        // Lint alone knows these: the plugin has nothing on the line, or says something else.
+        assertFalse(shown(file, line(4), "'known' is not an image."))
+        assertFalse(shown(file, line(3), "Uses layer 'x', which is not defined."))
+    }
+
     /** Ren'Py's own list of a game's strings (`translate` into a new language) against the plugin's. */
     private fun assertStringsMatchRenpy(sdk: com.github.enerccio.renpy.sdk.RenpySdk, game: String) {
         val copy = java.nio.file.Files.createTempDirectory("renpy-strings")

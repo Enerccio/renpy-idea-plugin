@@ -185,6 +185,24 @@ class RenpyLintAnnotator : ExternalAnnotator<RenpyLintAnnotator.Info, List<Renpy
         return Info(file.project, vf)
     }
 
+    companion object {
+        /**
+         * Whether the plugin's undefined-reference inspection already reports what [message] says
+         * about a name on the line at [range] (`'eileen happy' is not an image.`, `Could not
+         * evaluate 'fade2'…`): the same problem would show twice.
+         */
+        fun shownByPlugin(file: PsiFile, range: TextRange, message: String): Boolean {
+            val key = com.intellij.codeInsight.daemon.HighlightDisplayKey.find(RenpyUndefinedReferenceInspection.SHORT_NAME) ?: return false
+            val profile = com.intellij.profile.codeInspection.InspectionProjectProfileManager.getInstance(file.project).currentProfile
+            if (!profile.isToolEnabled(key, file)) return false
+            val refs = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(file, com.github.enerccio.renpy.psi.RenpyReferenceElement::class.java)
+                .filter { range.intersects(it.textRange) }
+            return refs.any { ref ->
+                message.contains("'${ref.refName}'") && RenpyUndefinedReferenceInspection.problem(ref) != null
+            }
+        }
+    }
+
     override fun doAnnotate(info: Info): List<RenpyLintProblem> = RenpyLintService.getInstance(info.project).problems(info.file)
 
     override fun apply(file: PsiFile, problems: List<RenpyLintProblem>, holder: AnnotationHolder) {
@@ -194,6 +212,7 @@ class RenpyLintAnnotator : ExternalAnnotator<RenpyLintAnnotator.Info, List<Renpy
             if (index < 0 || index >= document.lineCount) continue
             val start = document.getLineStartOffset(index)
             val end = document.getLineEndOffset(index)
+            if (shownByPlugin(file, TextRange(start, end), p.message)) continue
             val text = document.charsSequence.subSequence(start, end)
             val indent = text.indexOfFirst { !it.isWhitespace() }.takeIf { it >= 0 } ?: 0
             if (start + indent >= end) continue

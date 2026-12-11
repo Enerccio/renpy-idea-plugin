@@ -30,29 +30,39 @@ class RenpyUndefinedReferenceInspection : LocalInspectionTool() {
     override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor = object : PsiElementVisitor() {
         override fun visitElement(element: PsiElement) {
             if (element !is RenpyReferenceElement) return
+            val (message, type) = problem(element) ?: return
+            holder.registerProblem(element, message, type)
+        }
+    }
+
+    companion object {
+        const val SHORT_NAME = "RenpyUndefinedReference"
+
+        /** What this inspection reports for [element], or null when it is defined (or not judged). */
+        fun problem(element: RenpyReferenceElement): Pair<String, ProblemHighlightType>? {
             val name = element.refName
-            if (name.isEmpty() || RenpyResolver.resolve(element).isNotEmpty()) return
+            if (name.isEmpty() || RenpyResolver.resolve(element).isNotEmpty()) return null
             val hasSdk = RenpySdkCommon.dir(element.project) != null
             val (what, type) = when (element.kind) {
                 RenpyRefKind.LABEL -> "Label" to ProblemHighlightType.LIKE_UNKNOWN_SYMBOL
                 RenpyRefKind.SCREEN -> "Screen" to ProblemHighlightType.LIKE_UNKNOWN_SYMBOL
                 // Ren'Py creates a style on first use (`style a is b` makes `b` from `default`), so an
                 // undeclared style is valid; references still resolve and navigate when declared.
-                RenpyRefKind.STYLE -> return
-                RenpyRefKind.IMAGE -> if (hasSdk) imageProblem(element, name) ?: return else return
-                RenpyRefKind.CHARACTER -> if (hasSdk) "Character" to ProblemHighlightType.WEAK_WARNING else return
-                RenpyRefKind.TRANSFORM -> if (hasSdk) "Transform" to ProblemHighlightType.WEAK_WARNING else return
-                RenpyRefKind.TRANSITION -> if (hasSdk) "Transition" to ProblemHighlightType.WEAK_WARNING else return
+                RenpyRefKind.STYLE -> return null
+                RenpyRefKind.IMAGE -> if (hasSdk) imageProblem(element, name) ?: return null else return null
+                RenpyRefKind.CHARACTER -> if (hasSdk) "Character" to ProblemHighlightType.WEAK_WARNING else return null
+                RenpyRefKind.TRANSFORM -> if (hasSdk) "Transform" to ProblemHighlightType.WEAK_WARNING else return null
+                RenpyRefKind.TRANSITION -> if (hasSdk) "Transition" to ProblemHighlightType.WEAK_WARNING else return null
             }
-            holder.registerProblem(element, "$what '$name' is not defined", type)
+            return "$what '$name' is not defined" to type
         }
-    }
 
-    private fun imageProblem(ref: RenpyReferenceElement, name: String): Pair<String, ProblemHighlightType>? {
+        private fun imageProblem(ref: RenpyReferenceElement, name: String): Pair<String, ProblemHighlightType>? {
         val tag = name.substringBefore(' ')
         val tagKnown = RenpyIndex.find(RenpyIndexKeys.IMAGES, tag, ref.project).isNotEmpty() ||
             RenpyImages.byTag(ref.project).containsKey(tag)
         return (if (tagKnown) "No image of tag '$tag' matches; image" else "Image") to ProblemHighlightType.WEAK_WARNING
+        }
     }
 }
 
