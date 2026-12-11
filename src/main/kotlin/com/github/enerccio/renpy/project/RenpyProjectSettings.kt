@@ -21,6 +21,9 @@ class RenpyProjectSettings : PersistentStateComponent<RenpyProjectSettings.Setti
         var gameBase: String? = null
         var useSdkPython: Boolean = true
 
+        /** Run Ren'Py's lint after scripts are saved and show what it reports in the editor. */
+        var lintAfterSave: Boolean = true
+
         /** Set by the New Project wizard; the startup activity finishes the setup and clears it. */
         var pendingNewProjectSetup: Boolean = false
     }
@@ -48,6 +51,12 @@ class RenpyProjectSettings : PersistentStateComponent<RenpyProjectSettings.Setti
         get() = state.useSdkPython
         set(value) {
             state.useSdkPython = value
+        }
+
+    var lintAfterSave: Boolean
+        get() = state.lintAfterSave
+        set(value) {
+            state.lintAfterSave = value
         }
 
     var pendingNewProjectSetup: Boolean

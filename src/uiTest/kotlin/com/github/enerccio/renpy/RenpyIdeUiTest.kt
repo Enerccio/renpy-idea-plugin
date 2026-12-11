@@ -277,7 +277,9 @@ class RenpyIdeUiTest {
                         var resolver = K("com.github.enerccio.renpy.resolve.RenpyResolver").getField("INSTANCE").get(null);
                         var tools = [K("com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection").newInstance(),
                                      K("com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection").newInstance(),
-                                     K("com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection").newInstance()];
+                                     K("com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection").newInstance(),
+                                     K("com.github.enerccio.renpy.inspection.RenpyUnreachableStatementInspection").newInstance(),
+                                     K("com.github.enerccio.renpy.inspection.RenpyTextTagInspection").newInstance()];
                         var im = com.intellij.codeInspection.InspectionManager.getInstance(project);
                         var problems = [], refs = 0, samples = {};
                         for (var i = 0; i < files.length; i++) {
@@ -760,6 +762,76 @@ class RenpyIdeUiTest {
             edt = true,
         )
         println("statistics picture: $image")
+    }
+
+    /**
+     * A script saved with mistakes: the plugin's own checks mark them as the file is edited, and
+     * Ren'Py's lint, run in the background after the save, adds what it finds.
+     */
+    @Test
+    fun te_inspectionsAndLintInTheEditor() {
+        val script = "define zz_flag = 1\n\nlabel zz_checks:\n    \$ zz_flag = 2\n    \"Bad {b}tags{/i}.\"\n    show sylvie purple\n    jump zz_checks\n    \"lost\"\n"
+        val file = projectDir!!.resolve("game/zz_checks.rpy")
+        // Written as an editor outside the IDE would: the IDE learns of it from the file system.
+        Files.writeString(file, script)
+        js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("$file"); "";""")
+        js(
+            """
+            var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+            com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openTextEditor(
+                new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, f, 0), true);
+            "";
+            """.trimIndent(),
+            edt = true,
+        )
+        try {
+            val lint = waitFor("lint results", 120_000) {
+                js(
+                    """
+                    var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/zz_checks.rpy");
+                    var ps = K("com.github.enerccio.renpy.inspection.RenpyLintService").getMethod("getInstance", com.intellij.openapi.project.Project).invoke(null, project).problems(f);
+                    var out = [];
+                    for (var i = 0; i < ps.size(); i++) out.push(ps.get(i).getLine() + " " + ps.get(i).getMessage());
+                    out.join(" | ");
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+            println("lint: $lint")
+            assertEquals("6 'sylvie purple' is not an image.", lint)
+
+            val expected = listOf(
+                "4 'zz_flag' is declared with define",
+                "5 Close text tag '{/i}' does not match open text tag '{b}'.",
+                "6 Ren'Py lint: 'sylvie purple' is not an image.",
+                "8 Unreachable statement",
+            )
+            val shown = waitFor("highlighting", 120_000) {
+                val text = js(
+                    """
+                    app.runReadAction(new com.intellij.openapi.util.Computable({ compute: function () {
+                        var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/zz_checks.rpy");
+                        var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(f);
+                        var hs = com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl.getHighlights(doc, com.intellij.lang.annotation.HighlightSeverity.WEAK_WARNING, project);
+                        var out = [];
+                        for (var i = 0; i < hs.size(); i++) {
+                            var h = hs.get(i);
+                            if (h.getDescription() != null) out.push((doc.getLineNumber(h.getStartOffset()) + 1) + " " + h.getDescription());
+                        }
+                        return out.sort().join(" | ");
+                    }}));
+                    """.trimIndent(),
+                    edt = true,
+                )
+                text.takeIf { t -> expected.all { t.contains(it) } }
+            }
+            println("highlights: $shown")
+            // Lint left nothing of its own in the game's folder.
+            assertFalse(Files.exists(projectDir!!.resolve("errors.txt")))
+        } finally {
+            Files.deleteIfExists(file)
+            Files.deleteIfExists(projectDir!!.resolve("game/zz_checks.rpyc"))
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game").refresh(false, true); "";""")
+        }
     }
 
     @Test

@@ -189,6 +189,138 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         }
     }
 
+    /** Runs lint on a copy of [games] (SDK folders' `game`, by name) plus [extra] files; returns its output. */
+    private fun lintCopy(sdk: com.github.enerccio.renpy.sdk.RenpySdk, game: String, extra: Map<String, String>, body: (Path, String) -> Unit) {
+        val copy = java.nio.file.Files.createTempDirectory("renpy-lint")
+        try {
+            java.io.File(sdk.home.toFile(), "$game/game").copyRecursively(copy.resolve("game").toFile())
+            copy.toFile().walk().filter { it.extension == "rpyc" }.forEach { it.delete() }
+            extra.forEach { (path, text) -> copy.resolve(path).toFile().writeText(text) }
+            // Without --all-problems lint lists only four unreachable lines a file.
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), copy.toString(), "lint", "--all-problems")
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            body(copy, output.stdout + output.stderr)
+        } finally {
+            copy.toFile().deleteRecursively()
+        }
+    }
+
+    /** Lint's "Unreachable Statements" section: file → lines. */
+    private fun lintUnreachable(output: String): Map<String, Set<Int>> {
+        val section = output.substringAfter("Unreachable Statements:", "").substringBefore("Statistics:")
+        val result = mutableMapOf<String, MutableSet<Int>>()
+        var file: String? = null
+        for (line in section.lines()) {
+            Regex("""^(\S.*):\s*$""").find(line)?.let { file = it.groupValues[1] }
+            Regex("""\* line\s+(\d+)""").find(line)?.let { result.getOrPut(file!!) { mutableSetOf() } += it.groupValues[1].toInt() }
+        }
+        return result
+    }
+
+    /** The inspection's reports in [path]: start line and line range of each unreachable statement. */
+    private fun ourUnreachable(path: String): List<IntRange> {
+        val file = myFixture.findFileInTempDir(path)!!.let { psiManager.findFile(it)!! }
+        val doc = file.viewProvider.document!!
+        val found = com.github.enerccio.renpy.inspection.RenpyUnreachableStatementInspection()
+            .checkFile(file, com.intellij.codeInspection.InspectionManager.getInstance(project), false).orEmpty()
+        return found.map { val r = it.psiElement.textRange; (doc.getLineNumber(r.startOffset) + 1)..(doc.getLineNumber(r.endOffset - 1) + 1) }
+    }
+
+    private fun assertSameUnreachable(lint: Set<Int>, ours: List<IntRange>, where: String) {
+        // Every statement lint finds is in one we report, and each we report starts where lint finds one.
+        val missed = lint.filter { l -> ours.none { l in it } }
+        val extra = ours.filter { it.first !in lint }
+        assertTrue("$where: lint=${lint.sorted()} ours=$ours missed=$missed extra=$extra", missed.isEmpty() && extra.isEmpty())
+    }
+
+    fun testUnreachableStatementsMatchLint() {
+        val sdk = sdk ?: return
+        val cases = javaClass.getResource("/flowcases.rpy")!!.readText()
+        lintCopy(sdk, "the_question", mapOf("game/flowcases.rpy" to cases)) { _, output ->
+            assertFalse(output, output.contains("File \"game/flowcases.rpy\""))
+            val lint = lintUnreachable(output)
+            assertEquals(output.takeLast(2000), setOf("game/flowcases.rpy"), lint.keys)
+            myFixture.addFileToProject("game/flowcases.rpy", cases)
+            assertSameUnreachable(lint.getValue("game/flowcases.rpy"), ourUnreachable("game/flowcases.rpy"), "flowcases")
+        }
+    }
+
+    fun testUnreachableStatementsOfTheTutorialMatchLint() {
+        val sdk = sdk ?: return
+        lintCopy(sdk, "tutorial", emptyMap()) { copy, output ->
+            val lint = lintUnreachable(output)
+            val files = copy.resolve("game").toFile().walk().filter { it.extension == "rpy" && !it.path.contains("/tl/") }.toList()
+            files.forEach { myFixture.addFileToProject(copy.relativize(it.toPath()).toString(), it.readText()) }
+            var checked = 0
+            for (f in files) {
+                val path = copy.relativize(f.toPath()).toString()
+                // The tutorial's own `example` statement says what it reaches (lint's answer for it even
+                // changes from run to run); the inspection leaves it alone.
+                val lines = f.readLines()
+                val judged = lint[path].orEmpty().filterTo(HashSet()) { !lines[it - 1].removePrefix("\uFEFF").trimStart().startsWith("example") }
+                assertSameUnreachable(judged, ourUnreachable(path), path)
+                checked++
+            }
+            println("tutorial: $checked files, lint unreachable: $lint")
+        }
+    }
+
+    fun testTextTagsMatchRenpy() {
+        val sdk = sdk ?: return
+        val samples = listOf(
+            "{b}x{/b}", "{/}", "{a{b}x", "{b}x", "{b}{i}x{/b}{/i}", "{wiggle}x", "{w=.5}x", "{p}x", "{nw}", "{fast}x", "{#x}y",
+            "{size=+10}x{/size}", "{b}x{/b}{/b}", "{", "{b", "{}x{/}", "{{b}}", "a}b", "{=style}x{/=style}", "{color=#f00}r{/color}",
+            "{a=https://x.y}link{/a}", "{b}{i}x", "{image=heart.png}", "{ b}x{/ b}", "{art:x=1}y{/art}", "{alt}x{/alt}{noalt}y{/noalt}",
+            "{rt}x{/rt}{rb}y{/rb}", "{k=1}x{/k}", "{cps=20}x{/cps}", "{space=10}{vspace=5}", "{done}x", "{u}x{/u}{s}y{/s}{plain}z{/plain}",
+            "{outlinecolor=#000}x{/outlinecolor}", "{font=a.ttf}x{/font}", "{shader=wave}x{/shader}", "it's {b}x", "{i}\"q\"",
+        )
+        val script = java.nio.file.Files.createTempFile("tags", ".py")
+        val input = java.nio.file.Files.createTempFile("tags", ".json")
+        try {
+            input.toFile().writeText(com.google.gson.Gson().toJson(samples))
+            script.toFile().writeText(
+                "import sys, json\nsys.path.insert(0, '.')\nimport renpy\nrenpy.import_all()\n" +
+                    "from renpy.text.extras import check_text_tags as c\n" +
+                    "print(json.dumps([[c(s), c(s, True)] for s in json.load(open(sys.argv[1], encoding='utf-8'))]))\n",
+            )
+            val python = sdk.launcher.parent.resolve("python").toString()
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(python, script.toString(), input.toString()).withWorkDirectory(sdk.home.toFile())
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 120_000)
+            val expected = com.google.gson.Gson().fromJson(output.stdout.lines().last { it.startsWith("[") }, Array<Array<String?>>::class.java)
+            val known = com.github.enerccio.renpy.completion.RenpyVocabularyService.getInstance().forProject(project).text_tags + ("" to true)
+            samples.forEachIndexed { i, s ->
+                assertEquals(s, expected[i][0], com.github.enerccio.renpy.inspection.RenpyTextTags.check(s, known))
+                assertEquals(s, expected[i][1], com.github.enerccio.renpy.inspection.RenpyTextTags.check(s, known, checkUnclosed = true))
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(script)
+            java.nio.file.Files.deleteIfExists(input)
+        }
+    }
+
+    fun testLintOutputIsShownByLine() {
+        val sdk = sdk ?: return
+        val planted = "\nlabel lintcheck:\n    show sylvie purple\n    \"Unknown {wiggle}tag.\"\n    jump nowhere_at_all\n"
+        lintCopy(sdk, "the_question", emptyMap()) { copy, _ ->
+            copy.resolve("game/planted.rpy").toFile().writeText(planted)
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), copy.toString(), "lint")
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            val base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(copy)!!
+            com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, true, base)
+            val found = com.github.enerccio.renpy.inspection.RenpyLintService.parse(output.stdout + output.stderr, base)
+            val planted = found.entries.single { it.key.endsWith("game/planted.rpy") }.value
+            // The image is lint's alone; the text tag and the label are the plugin's own checks.
+            assertEquals(listOf(com.github.enerccio.renpy.inspection.RenpyLintProblem(3, "'sylvie purple' is not an image.", false)), planted)
+
+            copy.resolve("game/planted.rpy").toFile().writeText("label broken:\n    show sylvie at:\n")
+            val broken = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, true, base)
+            val errors = com.github.enerccio.renpy.inspection.RenpyLintService.parse(broken.stdout + broken.stderr, base)
+            assertEquals(listOf(com.github.enerccio.renpy.inspection.RenpyLintProblem(2, "expected 'simple_expression' not found.", true)),
+                errors.entries.single { it.key.endsWith("game/planted.rpy") }.value)
+        }
+    }
+
     // RenpyPythonSdkBridge is not covered here: in unit tests PyCharm cannot locate its Python
     // helpers ("python-ce/lib/modules should be lib directory"), so no interpreter can be
     // introspected. It is checked in a sandbox IDE (./gradlew runIde) instead.

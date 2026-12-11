@@ -33,6 +33,7 @@ class RenpyStartupActivity : ProjectActivity {
         }
         val base = readAction { RenpyProjectUtil.gameBase(project) } ?: return
         withContext(Dispatchers.EDT) { excludeGeneratedFolders(project, base) }
+        com.github.enerccio.renpy.inspection.RenpyLintService.getInstance(project).request()
 
         val settings = RenpyProjectSettings.getInstance(project)
         if (settings.pendingNewProjectSetup) withContext(Dispatchers.EDT) { RenpyNewProjectSetup.finish(project) }

@@ -136,6 +136,8 @@ class RenpyParser : PsiParser {
             if (indent <= parentIndent) return
             if (blockIndent < 0) {
                 blockIndent = indent
+                // Ren'Py: "Unexpected indentation at start of file."
+                if (parentIndent < 0 && indent > 0) indentError("Unexpected indentation at start of file")
             } else if (indent > blockIndent) {
                 indentError("Unexpected indentation")
             } else if (indent < blockIndent) {

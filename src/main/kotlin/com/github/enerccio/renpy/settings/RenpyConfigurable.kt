@@ -1,5 +1,7 @@
 package com.github.enerccio.renpy.settings
 
+import com.github.enerccio.renpy.inspection.RenpyLintService
+
 import com.github.enerccio.renpy.index.RenpySdkCommon
 
 import com.github.enerccio.renpy.project.RenpyProjectSettings
@@ -43,6 +45,7 @@ class RenpyConfigurable(private val project: Project) : BoundConfigurable("Ren'P
     private var sdkName: String? = settings.sdkName
     private var gameBase: String = settings.gameBase ?: ""
     private var useSdkPython: Boolean = settings.useSdkPython
+    private var lintAfterSave: Boolean = settings.lintAfterSave
 
     private fun reloadSdks(select: RenpySdk? = null) {
         val sdks = RenpySdkRegistry.getInstance().sdks()
@@ -103,6 +106,11 @@ class RenpyConfigurable(private val project: Project) : BoundConfigurable("Ren'P
                         .bindSelected(::useSdkPython)
                         .comment("Makes <code>renpy.*</code> and the SDK's Python version resolve in code insight.")
                 }
+                row {
+                    checkBox("Check scripts with Ren'Py's lint after saving")
+                        .bindSelected(::lintAfterSave)
+                        .comment("Runs the SDK's <code>lint</code> in the background and shows what it reports in the editor.")
+                }
             }
             group("Installed SDKs (shared by all projects)") {
                 row { cell(decorated).align(Align.FILL) }.resizableRow()
@@ -121,6 +129,8 @@ class RenpyConfigurable(private val project: Project) : BoundConfigurable("Ren'P
         settings.sdkName = sdkName
         settings.gameBase = gameBase
         settings.useSdkPython = useSdkPython
+        settings.lintAfterSave = lintAfterSave
+        RenpyLintService.getInstance(project).request()
         RenpySdkCommon.fireChanged(project, oldCommon)
         val sdk = settings.sdk
         if (sdk != null && useSdkPython) {

@@ -131,6 +131,13 @@ Rename covers labels, screens, characters, transforms and styles, including the 
   - malformed or unclosed text tags → warning
   - missing translations → weak warning
   - results of a background `lint` run → opt-in external annotator
+- **Inspections as built (v0.9).** Each follows what Ren'Py itself does, and is tested against it:
+  - *Unreachable statement* (`RenpyUnreachableStatementInspection`) mirrors lint's `check_unreachables` and the nodes' `get_reachable`: every label is reachable; `jump` and `return` end the flow; a `menu` always continues; an `if` stops it only with an `else` (or a `True` branch) whose branches all leave; `while True:` never continues; `return`, init-time statements (`define`, `default`, `image`, `screen`, `transform`, `style`, `init`, `python early`), translations and test cases are never reported. Statements a game registers itself can define their own reachability, so they are not judged. Only the outermost unreachable statement is marked (greyed), with a fix that removes it. Checked against `lint --all-problems` (lint lists only four lines a file without it) on crafted cases and on the tutorial.
+  - *Text tags* (`RenpyTextTagInspection`) is `renpy.text.extras.check_text_tags` over `textsupport.tokenize`, word for word, on dialogue and menu choices: unknown tags, closing tags out of order, a `{` without `}`, an empty `{}`. Known tags are the SDK's `text_tags` plus the game's `config.custom_text_tags["x"] = …`; when a game fills those otherwise, unknown tags are not reported. Tags left open (lint only reports them with `--check-unclosed-tags`) are a weak warning. Checked against Ren'Py's own function on the SDK.
+  - *Define changed at runtime* (`RenpyDefineChangedInspection`, on the injected Python) marks store assignments in `$` lines and `python:` blocks (also `python in x:`, `store.x = …`, `x += …`) to a name declared only with `define`; not `init python`, `python early`, `python hide`, screens or functions' locals. Fix: declare it with `default` (for plain `define x = …`).
+  - *Indentation*: the parser already reports what Ren'Py's `group_logical_lines` rejects (a deeper line where no block may start, an unindent to no outer level); it now also reports indentation on a file's first line, and an annotator marks tab characters outside strings and comments, which Ren'Py refuses, with a fix that replaces them (four spaces a tab when the indentation is tabs only, tab stops of eight otherwise).
+  - *Ren'Py lint in the editor* (`RenpyLintService`, `RenpyLintAnnotator`): after a game script is saved, added, removed or changed on disk (and when the project opens), the SDK's `lint` runs in the background, one run at a time; its per-line messages and parse errors show on their lines, prefixed "Ren'Py lint:", while the file has no unsaved changes. Messages the plugin's own checks already show (text tags, missing labels) are left out. `errors.txt`, `traceback.txt` and `log.txt` that a run leaves are removed unless they were there. On by default; a setting turns it off.
+  - PyCharm's "Redeclared … without usage" is suppressed for store-level names in Ren'Py's Python (`default money = 0` then `$ money = 5` is not a redeclaration); it still applies inside functions.
 
 ### 4.7 Translations (v0.6)
 
@@ -317,6 +324,9 @@ The Ren'Py Story tool window, DOT export, the unreached-label inspection.
 
 **v0.8 — dialogue statistics**
 Lint-exact counts by speaker, label, file and translation in a Statistics tab.
+
+**v0.9 — inspections**
+Unreachable statements, text tags, `define` changed at runtime, tabs and first-line indentation, and Ren'Py's lint shown in the editor; all checked against Ren'Py.
 
 **Later**
 `translate strings` support (menu choices, `_()`), image and audio asset views, a formatter for indentation-safe cleanups.

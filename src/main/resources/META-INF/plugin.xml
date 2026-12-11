@@ -16,6 +16,9 @@
       <li>Structure view, folding and auto-indent after a colon</li>
       <li>Inspections for undefined labels, screens and names, and for labels, defaults and
           defines declared twice</li>
+      <li>Inspections that follow Ren'Py's own rules: unreachable statements, malformed or unclosed
+          text tags, define'd names changed while the game runs (fix: declare with default) and tabs</li>
+      <li>Ren'Py's lint run in the background after saving, with its messages shown in the editor</li>
       <li>Python code insight inside python blocks, $ lines and define/default values, with store
           names resolved across files, inside screens and to Ren'Py's built-ins</li>
       <li>Completion for statements, screen language, ATL, style properties, image attributes,
@@ -86,6 +89,18 @@
         <localInspection language="Python" shortName="RenpyUndefinedLabelStringPython" groupName="Ren'Py"
                          displayName="Undefined label in renpy.jump() or Jump() (Python)" enabledByDefault="true" level="WARNING"
                          implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection"/>
+        <localInspection language="RenPy" shortName="RenpyUnreachableStatement" groupName="Ren'Py"
+                         displayName="Unreachable statement" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.inspection.RenpyUnreachableStatementInspection"/>
+        <localInspection language="RenPy" shortName="RenpyTextTags" groupName="Ren'Py"
+                         displayName="Malformed or unclosed text tags" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.inspection.RenpyTextTagInspection"/>
+        <localInspection language="Python" shortName="RenpyDefineChanged" groupName="Ren'Py"
+                         displayName="Name declared with define changed while the game runs" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.inspection.RenpyDefineChangedInspection"/>
+        <annotator language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpyTabAnnotator"/>
+        <externalAnnotator language="RenPy" implementationClass="com.github.enerccio.renpy.inspection.RenpyLintAnnotator"/>
+        <lang.inspectionSuppressor language="Python" implementationClass="com.github.enerccio.renpy.python.RenpyPythonInspectionSuppressor"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyLabelIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyScreenIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyImageIndex"/>
@@ -129,4 +144,8 @@
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
     </actions>
+    <projectListeners>
+        <listener class="com.github.enerccio.renpy.inspection.RenpyLintFileListener"
+                  topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+    </projectListeners>
 </idea-plugin>
