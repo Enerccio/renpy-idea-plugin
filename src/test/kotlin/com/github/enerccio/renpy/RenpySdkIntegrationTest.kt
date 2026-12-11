@@ -1,5 +1,7 @@
 package com.github.enerccio.renpy
 
+import com.github.enerccio.renpy.editor.RenpyIndentation
+
 import com.github.enerccio.renpy.project.RenpyProjectSettings
 import com.github.enerccio.renpy.run.RenpyCommand
 import com.github.enerccio.renpy.run.RenpyRunConfiguration
@@ -318,6 +320,55 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
             val errors = com.github.enerccio.renpy.inspection.RenpyLintService.parse(broken.stdout + broken.stderr, base)
             assertEquals(listOf(com.github.enerccio.renpy.inspection.RenpyLintProblem(2, "expected 'simple_expression' not found.", true)),
                 errors.entries.single { it.key.endsWith("game/planted.rpy") }.value)
+        }
+    }
+
+    /**
+     * Normalizing indentation does not change how Ren'Py reads a game: re-indented to three spaces a
+     * block, the sample games give the same `translate` output (every dialogue line and string,
+     * with the same lines) and, for The Question, the same lint report.
+     */
+    fun testNormalizedIndentationReadsTheSame() {
+        val sdk = sdk ?: return
+        for (game in listOf("the_question", "tutorial")) {
+            val original = java.nio.file.Files.createTempDirectory("renpy-indent-a")
+            val reindented = java.nio.file.Files.createTempDirectory("renpy-indent-b")
+            try {
+                for (copy in listOf(original, reindented)) {
+                    java.io.File(sdk.home.toFile(), "$game/game").copyRecursively(copy.resolve("game").toFile())
+                    copy.toFile().walk().filter { it.extension == "rpyc" || it.extension == "rpymc" }.forEach { it.delete() }
+                    copy.resolve("game/tl").toFile().deleteRecursively()
+                }
+                var changed = 0
+                reindented.resolve("game").toFile().walk().filter { it.isFile && (it.extension == "rpy" || it.extension == "rpym") }.forEach { f ->
+                    val text = f.readText()
+                    val three = RenpyIndentation.normalize(text, 3)
+                    assertTrue("${f.name}: ${(three as? RenpyIndentation.Result.Problem)?.message}", three is RenpyIndentation.Result.Normalized)
+                    val threeText = (three as RenpyIndentation.Result.Normalized).text
+                    // Normalizing twice changes nothing more.
+                    val four = (RenpyIndentation.normalize(text) as RenpyIndentation.Result.Normalized).text
+                    assertEquals(f.name, four, (RenpyIndentation.normalize(four) as RenpyIndentation.Result.Normalized).text)
+                    if (threeText != text) changed++
+                    f.writeText(threeText)
+                }
+                assertTrue("$game: $changed files re-indented", changed > 3)
+                fun run(base: Path, vararg args: String): String {
+                    val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), base.toString(), *args)
+                    val out = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+                    return (out.stdout + out.stderr).lines().filterNot { it.contains("generated at") || it.contains(base.toString()) }.joinToString("\n")
+                }
+                fun translations(base: Path) = base.resolve("game/tl/zzcheck").toFile().walk().filter { it.isFile }
+                    .sortedBy { it.name }.joinToString("\n") { it.name + "\n" + it.readText().lines().filterNot { l -> l.startsWith("# TODO") }.joinToString("\n") }
+                run(original, "translate", "zzcheck")
+                run(reindented, "translate", "zzcheck")
+                val expected = translations(original)
+                assertTrue(expected.length > 1000)
+                assertEquals(game, expected, translations(reindented))
+                if (game == "the_question") assertEquals(run(original, "lint"), run(reindented, "lint"))
+            } finally {
+                original.toFile().deleteRecursively()
+                reindented.toFile().deleteRecursively()
+            }
         }
     }
 

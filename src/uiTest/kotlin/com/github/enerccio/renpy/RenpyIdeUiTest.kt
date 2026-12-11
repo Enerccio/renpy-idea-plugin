@@ -894,6 +894,62 @@ class RenpyIdeUiTest {
         }
     }
 
+    /** Code | Normalize Ren'Py Indentation re-indents the open script, in one undoable step. */
+    @Test
+    fun tf_normalizeIndentation() {
+        val file = projectDir!!.resolve("game/zz_indent.rpy")
+        Files.writeString(file, "label zz_indent:\n  menu:\n      \"A\":\n         return\n")
+        try {
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("$file"); "";""")
+            // Opened and run from a write-safe event, as a menu click would.
+            js(
+                """
+                var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(new java.lang.Runnable({ run: function () {
+                    var editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openTextEditor(
+                        new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, f, 0), true);
+                    var action = com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction("Renpy.NormalizeIndentation");
+                    var context = com.intellij.openapi.actionSystem.impl.SimpleDataContext.builder()
+                        .add(com.intellij.openapi.actionSystem.CommonDataKeys.PROJECT, project)
+                        .add(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR, editor)
+                        .add(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE, com.intellij.psi.PsiDocumentManager.getInstance(project).getPsiFile(editor.getDocument()))
+                        .build();
+                    com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(action, context, "test", null, null);
+                } }), com.intellij.openapi.application.ModalityState.nonModal());
+                "";
+                """.trimIndent(),
+            )
+            val result = waitFor("normalized text", 30_000) {
+                js(
+                    """
+                    var am = com.intellij.openapi.actionSystem.ActionManager.getInstance();
+                    var children = am.getAction("CodeFormatGroup").getChildActionsOrStubs();
+                    var inGroup = false;
+                    for (var i = 0; i < children.length; i++) if (am.getId(children[i]) == "Renpy.NormalizeIndentation") inGroup = true;
+                    var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+                    var text = app.runReadAction(new com.intellij.openapi.util.Computable({ compute: function () {
+                        return com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(f).getText();
+                    }}));
+                    "inGroup=" + inGroup + " text=" + String(text).split("\n").join("|");
+                    """.trimIndent(),
+                ).takeIf { it.contains("    menu:") }
+            }
+            println("normalize: $result")
+            assertEquals("inGroup=true text=label zz_indent:|    menu:|        \"A\":|            return|", result)
+        } finally {
+            js(
+                """
+                var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+                if (f != null) com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(f);
+                "";
+                """.trimIndent(),
+                edt = true,
+            )
+            Files.deleteIfExists(file)
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game").refresh(false, true); "";""")
+        }
+    }
+
     @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")

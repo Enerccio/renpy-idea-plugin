@@ -141,6 +141,10 @@
     </extensions>
 
     <actions>
+        <action id="Renpy.NormalizeIndentation" class="com.github.enerccio.renpy.editor.RenpyNormalizeIndentationAction"
+                text="Normalize Ren'Py Indentation" description="Re-indent the script with four spaces a block, as Ren'Py reads it">
+            <add-to-group group-id="CodeFormatGroup" anchor="last"/>
+        </action>
         <action id="Renpy.WarpHere" class="com.github.enerccio.renpy.run.RenpyWarpHereAction">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
