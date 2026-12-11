@@ -174,6 +174,13 @@ Rename covers labels, screens, characters, transforms and styles, including the 
 - **Checked against Ren'Py**: for The Question with its twelve translations, every total, every language and every speaker equals what `lint --by-character` reports.
 - **Statistics tab** of the Ren'Py Story tool window (also Tools | Ren'Py Dialogue Statistics): totals, menus and a reading-time estimate (200 words a minute); sortable tables of speakers (with the Character's display name), labels, files and translations (lines translated, unused blocks); double-click navigates; Copy as CSV.
 
+### 4.11 Assets (v0.11)
+
+- **"Ren'Py Assets" tool window** (`RenpyAssets`, `RenpyAssetsToolWindow`), two tabs with a filter, refreshed when files change:
+  - *Images*: every `image` statement of the game (with the file it names, when it names one, looked for under `game/` and then `game/images/` as Ren'Py does) and every automatic image of `game/images`, with a thumbnail fitted into 96×48 (formats `ImageIO` reads), its name and where it comes from. Double-click or Enter goes to the statement or opens the file; the toolbar copies `show <name>`.
+  - *Audio*: every `.wav`, `.mp2`, `.mp3`, `.ogg`, `.opus` and `.flac` file of the game, with its path from `game/` and, for files under `game/audio`, the `audio.` name Ren'Py gives it (`_scan_audio_directory` in `renpy/common/00audio.rpy`: the base name lowercased, the first file in `renpy.list_files` order keeping a name). Double-click selects the file in the Project view; the toolbar copies `play music <name>` (the `audio.` name when it is an identifier, else the quoted path).
+- **Checked against Ren'Py**: for a game with sounds in nested folders, upper-case extensions, a name used twice and a name with a space, the `audio.` names Ren'Py makes (written out by an `init 1999` block during lint) are the plugin's.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

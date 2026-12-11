@@ -372,6 +372,41 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         }
     }
 
+    /** The `audio.` names the assets view shows are the ones Ren'Py's own scan of game/audio makes. */
+    fun testAudioNamesMatchRenpy() {
+        val sdk = sdk ?: return
+        val base = java.nio.file.Files.createTempDirectory("renpy-audio")
+        try {
+            val game = base.resolve("game")
+            val files = listOf("audio/Theme.ogg", "audio/sfx/click.WAV", "audio/x/theme.opus", "audio/my song.mp3", "audio/zz.flac", "music/other.ogg", "audio/notes.txt")
+            for (f in files) {
+                java.nio.file.Files.createDirectories(game.resolve(f).parent)
+                java.nio.file.Files.writeString(game.resolve(f), "x")
+            }
+            // After _scan_audio_directory (init 1900): write what audio holds that came from files.
+            java.nio.file.Files.writeString(
+                game.resolve("script.rpy"),
+                "init 1999 python:\n    import io\n    with io.open(config.basedir + '/names.txt', 'w', encoding='utf-8') as _f:\n" +
+                    "        for _k in sorted(audio.__dict__):\n            _v = audio.__dict__[_k]\n" +
+                    "            if isinstance(_v, str) and '/' in _v:\n                _f.write(_k + '=' + _v + '\\n')\n" +
+                    "label start:\n    return\n",
+            )
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), base.toString(), "lint")
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            val names = base.resolve("names.txt").toFile()
+            assertTrue(output.stdout + output.stderr, names.isFile)
+            val expected = names.readLines().filter { it.isNotBlank() }.sorted()
+
+            for (f in files) myFixture.addFileToProject("game/$f", "x")
+            myFixture.addFileToProject("game/script.rpy", "label start:\n    return\n")
+            val ours = com.github.enerccio.renpy.assets.RenpyAssets.audio(project).filter { it.audioName != null }.map { "${it.audioName}=${it.path}" }.sorted()
+            assertEquals(expected, ours)
+            assertTrue(expected.size >= 4)
+        } finally {
+            base.toFile().deleteRecursively()
+        }
+    }
+
     /** With an SDK, `renpy.show("x")` naming no image is reported; `renpy.hide` only asks about a tag. */
     fun testUndefinedImageStrings() {
         val sdk = sdk ?: return

@@ -950,6 +950,57 @@ class RenpyIdeUiTest {
         }
     }
 
+    /** The "Ren'Py Assets" tool window lists The Question's images, with thumbnails, and its music. */
+    @Test
+    fun tg_assetsToolWindow() {
+        js(
+            """
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(new java.lang.Runnable({ run: function () {
+                com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py Assets").activate(null);
+            } }), com.intellij.openapi.application.ModalityState.nonModal());
+            "";
+            """.trimIndent(),
+        )
+        val report = waitFor("assets listed", 60_000) {
+            js(
+                """
+                var f = K("com.github.enerccio.renpy.assets.RenpyAssetsToolWindowFactory").getField("Companion").get(null);
+                var images = f.imagesView(project);
+                var audio = f.audioView(project);
+                if (images == null || audio == null) "";
+                else {
+                    var im = images.items();
+                    var names = [];
+                    for (var i = 0; i < im.size(); i++) names.push(String(im.get(i).getName()));
+                    var au = audio.items();
+                    var sounds = [];
+                    for (var i = 0; i < au.size(); i++) sounds.push(String(au.get(i).getPath()) + "=" + au.get(i).getAudioName());
+                    "images=" + im.size() + " " + names.join(",") + " | audio=" + sounds.join(",");
+                }
+                """.trimIndent(),
+            ).takeIf { it.contains("bg meadow") && it.contains("audio=") }
+        }
+        println("assets: $report")
+        assertTrue(report, report.contains("sylvie green smile") && report.contains("audio=illurock.opus=null"))
+        // Thumbnails load in the background: the window shows them once read.
+        val picture = projectDir!!.resolve("game/images/bg meadow.jpg")
+        assertTrue(Files.isRegularFile(picture))
+        val shot = projectDir!!.parent.resolve("assets.png")
+        Thread.sleep(2000)
+        js(
+            """
+            var f = K("com.github.enerccio.renpy.assets.RenpyAssetsToolWindowFactory").getField("Companion").get(null);
+            var view = f.imagesView(project);
+            var img = new java.awt.image.BufferedImage(Math.max(1, view.getWidth()), Math.max(1, view.getHeight()), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            var g = img.createGraphics(); view.paint(g); g.dispose();
+            javax.imageio.ImageIO.write(img, "png", new java.io.File("$shot"));
+            "";
+            """.trimIndent(),
+            edt = true,
+        )
+        println("assets picture: $shot")
+    }
+
     @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")

@@ -36,6 +36,8 @@
           nothing uses reported; translations generated with the SDK's own translate command (Tools menu)</li>
       <li>Story graph: a "Ren'Py Story" tool window showing the game's labels and how jumps,
           calls, menu choices, fall-throughs and screen actions connect them</li>
+      <li>Assets: a "Ren'Py Assets" tool window with the game's images (with thumbnails) and sounds
+          (with the audio. names Ren'Py gives them)</li>
       <li>Dialogue statistics, counted as Ren'Py's lint counts them: blocks, words and characters
           by speaker, label, file and translation, with each translation's progress</li>
     </ul>
@@ -89,6 +91,8 @@
                          displayName="Translation of a string no script has" enabledByDefault="true" level="WEAK WARNING"
                          implementationClass="com.github.enerccio.renpy.translation.RenpyStaleStringTranslationInspection"/>
         <fileBasedIndex implementation="com.github.enerccio.renpy.translation.RenpyTranslationIndex"/>
+        <toolWindow id="Ren'Py Assets" anchor="right" icon="AllIcons.FileTypes.Image" doNotActivateOnStart="true"
+                    factoryClass="com.github.enerccio.renpy.assets.RenpyAssetsToolWindowFactory"/>
         <toolWindow id="Ren'Py Story" anchor="right" icon="AllIcons.Toolwindows.ToolWindowHierarchy" doNotActivateOnStart="true"
                     factoryClass="com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory"/>
         <localInspection language="RenPy" shortName="RenpyUnreachedLabel" groupName="Ren'Py"

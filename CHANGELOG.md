@@ -13,6 +13,8 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
 - Spell checking only of what the player reads: dialogue, menu choices and captions, and comments.
 - Backspace in a line's indentation goes back to the enclosing block's indentation.
 - Code | Normalize Ren'Py Indentation: four spaces a block, without changing how Ren'Py reads the script.
+- "Ren'Py Assets" tool window: the game's images with thumbnails, and its sounds with the `audio.`
+  names Ren'Py gives them; navigation and copying of `show` and `play` statements.
 
 ## 0.10.0
 
