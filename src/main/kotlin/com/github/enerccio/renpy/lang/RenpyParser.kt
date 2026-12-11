@@ -73,7 +73,13 @@ class RenpyParser : PsiParser {
         if (nameString != null) {
             val m = b.mark()
             b.advanceLexer()
-            m.done(if (nameString == RenpyNameKind.SCREEN) E.SCREEN_STRING else E.LABEL_STRING)
+            m.done(
+                when (nameString) {
+                    RenpyNameKind.SCREEN -> E.SCREEN_STRING
+                    RenpyNameKind.IMAGE -> E.IMAGE_STRING
+                    RenpyNameKind.LABEL -> E.LABEL_STRING
+                },
+            )
         } else {
             b.advanceLexer()
         }

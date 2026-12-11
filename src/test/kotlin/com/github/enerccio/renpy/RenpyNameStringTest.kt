@@ -142,4 +142,43 @@ class RenpyNameStringTest : BasePlatformTestCase() {
         )
         myFixture.checkHighlighting(true, false, false)
     }
+
+    private val images = "image eileen happy = \"eileen_happy.png\"\nimage eileen sad = \"eileen_sad.png\"\nimage bg room = \"room.png\"\n"
+
+    fun testImageStringsResolve() {
+        myFixture.addFileToProject("images.rpy", images)
+        myFixture.configureByText(
+            "script.rpy",
+            "label a:\n    \$ renpy.show(\"eileen happy\")\n    python:\n        if renpy.showing('bg room'):\n            renpy.hide(\"eileen\")\n",
+        )
+        assertEquals("eileen happy", (resolveAt("eileen happy\")") as RenpyDeclaration).name)
+        assertEquals("bg room", (resolveAt("bg room'") as RenpyDeclaration).name)
+        // renpy.hide takes a tag: every image of it.
+        val offset = myFixture.file.text.indexOf("eileen\")")
+        val injected = InjectedLanguageManager.getInstance(project).findInjectedElementAt(myFixture.file, offset)!!
+        val ref = generateSequence(injected) { it.parent }.firstNotNullOf { it.references.firstOrNull() } as com.intellij.psi.PsiPolyVariantReference
+        assertEquals(setOf("eileen happy", "eileen sad"), ref.multiResolve(false).map { (it.element as RenpyDeclaration).name }.toSet())
+    }
+
+    /** Find usages of an image reaches strings, including one naming only its tag. (Images are not renamed.) */
+    fun testImageUsagesReachStrings() {
+        myFixture.addFileToProject("script.rpy", "label a:\n    \$ renpy.show(\"eileen happy\")\n    \$ renpy.hide('eileen')\n    \$ renpy.show('bg room')\n")
+        myFixture.configureByText("images.rpy", "image eileen happy = \"eileen_happy.png\"\n")
+        val image = PsiTreeUtil.findChildrenOfType(myFixture.file, RenpyDeclaration::class.java).single()
+        assertEquals(2, myFixture.findUsages(image).size)
+    }
+
+    fun testUndefinedImagesNeedAnSdk() {
+        myFixture.enableInspections(RenpyUndefinedNameStringInspection())
+        myFixture.configureByText("script.rpy", "label a:\n    \$ renpy.show(\"nobody here\")\n")
+        // Without an SDK the engine's own images are unknown: nothing is reported.
+        myFixture.checkHighlighting(true, false, true)
+    }
+
+    fun testImageCompletion() {
+        myFixture.addFileToProject("images.rpy", images)
+        myFixture.configureByText("script.rpy", "label a:\n    \$ renpy.show(\"bg r<caret>\")\n")
+        myFixture.completeBasic()
+        assertTrue(myFixture.editor.document.text, myFixture.editor.document.text.contains("renpy.show(\"bg room\")"))
+    }
 }

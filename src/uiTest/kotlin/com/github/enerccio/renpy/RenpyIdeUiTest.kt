@@ -828,7 +828,7 @@ class RenpyIdeUiTest {
      */
     @Test
     fun te_inspectionsAndLintInTheEditor() {
-        val script = "define zz_flag = 1\n\nlabel zz_checks:\n    \$ zz_flag = 2\n    \"Bad {b}tags{/i}.\"\n    show sylvie purple\n    jump zz_checks\n    \"lost\"\n"
+        val script = "define zz_flag = 1\n\nlabel zz_checks:\n    \$ zz_flag = 2\n    \"Bad {b}tags{/i}.\"\n    show sylvie purple\n    show sylvie green smile onlayer zz_nolayer\n    jump zz_checks\n    \"lost\"\n"
         val file = projectDir!!.resolve("game/zz_checks.rpy")
         // Written as an editor outside the IDE would: the IDE learns of it from the file system.
         Files.writeString(file, script)
@@ -855,13 +855,15 @@ class RenpyIdeUiTest {
                 ).takeIf { it.isNotEmpty() }
             }
             println("lint: $lint")
-            assertEquals("6 'sylvie purple' is not an image.", lint)
+            assertEquals("6 'sylvie purple' is not an image. | 7 Uses layer 'zz_nolayer', which is not defined.", lint)
 
+            // The missing image shows once, as the plugin's own warning; lint adds the layer, which only it checks.
             val expected = listOf(
                 "4 'zz_flag' is declared with define",
                 "5 Close text tag '{/i}' does not match open text tag '{b}'.",
-                "6 Ren'Py lint: 'sylvie purple' is not an image.",
-                "8 Unreachable statement",
+                "6 No image of tag 'sylvie' matches; image 'sylvie purple' is not defined",
+                "7 Ren'Py lint: Uses layer 'zz_nolayer', which is not defined.",
+                "9 Unreachable statement",
             )
             val shown = waitFor("highlighting", 120_000) {
                 val text = js(
@@ -880,7 +882,7 @@ class RenpyIdeUiTest {
                     """.trimIndent(),
                     edt = true,
                 )
-                text.takeIf { t -> expected.all { t.contains(it) } }
+                text.takeIf { t -> expected.all { t.contains(it) } && !t.contains("Ren'Py lint: 'sylvie purple'") }
             }
             println("highlights: $shown")
             // Lint left nothing of its own in the game's folder.

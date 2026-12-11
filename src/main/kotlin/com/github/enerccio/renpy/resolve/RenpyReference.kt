@@ -54,7 +54,7 @@ object RenpyResolver {
             RenpyRefKind.TRANSFORM -> (RenpyIndex.find(RenpyIndexKeys.TRANSFORMS, name, project) +
                 RenpyIndex.find(RenpyIndexKeys.STORE, name, project)).distinct()
             RenpyRefKind.TRANSITION -> RenpyIndex.find(RenpyIndexKeys.STORE, name, project).toList()
-            RenpyRefKind.IMAGE -> resolveImage(ref, name)
+            RenpyRefKind.IMAGE -> resolveImage(project, name, tagOnly = ref.parent?.node?.elementType == RenpyElementTypes.HIDE)
         }
     }
 
@@ -64,13 +64,12 @@ object RenpyResolver {
     /**
      * An image reference names a tag and attributes. An image with exactly those attributes wins;
      * otherwise every image of that tag that has at least those attributes is a candidate. `hide`
-     * only needs the tag.
+     * only needs the tag ([tagOnly]).
      */
-    private fun resolveImage(ref: RenpyReferenceElement, spec: String): List<PsiElement> {
+    fun resolveImage(project: com.intellij.openapi.project.Project, spec: String, tagOnly: Boolean): List<PsiElement> {
         val words = spec.split(' ').filter { it.isNotEmpty() && !it.startsWith("-") }
         val tag = words.firstOrNull() ?: return emptyList()
         val attrs = words.drop(1).toSet()
-        val project = ref.project
 
         val candidates = mutableListOf<Pair<Set<String>, PsiElement>>()
         for (decl in RenpyIndex.find(RenpyIndexKeys.IMAGES, tag, project)) {
@@ -81,13 +80,23 @@ object RenpyResolver {
             psiManager.findFile(image.file)?.let { candidates += image.attributes.toSet() to it }
         }
         if (candidates.isEmpty()) return emptyList()
-        if (ref.parent?.node?.elementType == RenpyElementTypes.HIDE) return candidates.map { it.second }
+        if (tagOnly) return candidates.map { it.second }
         candidates.filter { it.first == attrs }.takeIf { it.isNotEmpty() }?.let { exact -> return exact.map { it.second } }
         return candidates.filter { it.first.containsAll(attrs) }.map { it.second }
     }
 }
 
 object RenpyCompletionVariants {
+    /** Every image name of the game and the SDK: declared, or from a file in `images/`. */
+    fun imageNames(project: com.intellij.openapi.project.Project): List<LookupElement> {
+        val names = linkedSetOf<String>()
+        for (tag in RenpyIndex.allKeys(RenpyIndexKeys.IMAGES, project)) {
+            RenpyIndex.find(RenpyIndexKeys.IMAGES, tag, project).mapNotNullTo(names) { it.name }
+        }
+        RenpyImages.byTag(project).values.flatten().mapTo(names) { it.name }
+        return names.map { LookupElementBuilder.create(it).withIcon(AllIcons.FileTypes.Image).withTypeText("image") }
+    }
+
     fun variants(ref: RenpyReferenceElement): List<LookupElement> {
         val project = ref.project
         fun keys(key: com.intellij.psi.stubs.StubIndexKey<String, RenpyDeclaration>) =
@@ -112,12 +121,7 @@ object RenpyCompletionVariants {
                 // Past the tag, attributes are completed one word at a time (RenpyCompletionContributor).
                 val typed = ref.text.substringBefore(com.intellij.codeInsight.completion.CompletionUtilCore.DUMMY_IDENTIFIER_TRIMMED)
                 if (typed.trim().contains(' ')) return emptyList()
-                val names = linkedSetOf<String>()
-                for (tag in RenpyIndex.allKeys(RenpyIndexKeys.IMAGES, project)) {
-                    RenpyIndex.find(RenpyIndexKeys.IMAGES, tag, project).mapNotNullTo(names) { it.name }
-                }
-                RenpyImages.byTag(project).values.flatten().mapTo(names) { it.name }
-                names.map { LookupElementBuilder.create(it).withIcon(AllIcons.FileTypes.Image).withTypeText("image") }
+                imageNames(project)
             }
         }
     }

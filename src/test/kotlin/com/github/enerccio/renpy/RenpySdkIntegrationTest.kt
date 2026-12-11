@@ -321,6 +321,23 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         }
     }
 
+    /** With an SDK, `renpy.show("x")` naming no image is reported; `renpy.hide` only asks about a tag. */
+    fun testUndefinedImageStrings() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        // The Python registration of the inspection, as the IDE runs it on Python code.
+        val ep = com.intellij.codeInspection.LocalInspectionEP.LOCAL_INSPECTION.extensionList.single { it.shortName == "RenpyUndefinedLabelStringPython" }
+        com.intellij.testFramework.enableInspectionTool(project, com.intellij.codeInspection.ex.LocalInspectionToolWrapper(ep), testRootDisposable)
+        myFixture.addFileToProject("game/script.rpy", "image bg room = \"room.png\"\nlabel start:\n    return\n")
+        val module = myFixture.addFileToProject(
+            "game/scenes.py",
+            "import renpy\ndef scene():\n    renpy.show(\"nobody here\")\n    renpy.show(\"bg room\")\n    renpy.hide(\"anything\")\n",
+        )
+        myFixture.configureFromExistingVirtualFile(module.virtualFile)
+        val problems = myFixture.doHighlighting().mapNotNull { it.description }.filter { "is not defined" in it }
+        assertEquals(listOf("Image 'nobody here' is not defined"), problems)
+    }
+
     /** A lint report the plugin's own inspection already shows on that line is not shown again. */
     fun testLintDoesNotRepeatThePluginsReports() {
         val sdk = sdk ?: return

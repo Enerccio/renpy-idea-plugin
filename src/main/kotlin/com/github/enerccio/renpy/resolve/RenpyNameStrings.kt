@@ -43,9 +43,10 @@ import com.jetbrains.python.psi.PyStringLiteralExpression
 enum class RenpyNameKind(val title: String, val declKind: RenpyDeclKind) {
     LABEL("Label", RenpyDeclKind.LABEL),
     SCREEN("Screen", RenpyDeclKind.SCREEN),
+    IMAGE("Image", RenpyDeclKind.IMAGE),
 }
 
-/** The calls whose first argument is the name of a label or a screen, as Ren'Py 8 defines them. */
+/** The calls whose first argument is the name of a label, a screen or an image, as Ren'Py 8 defines them. */
 object RenpyNameCalls {
     /** These go to the label or show the screen: naming one that does not exist is an error at run time. */
     private val GOES_TO = mapOf(
@@ -58,6 +59,8 @@ object RenpyNameCalls {
             "Show", "ToggleScreen", "ShowTransient",
             "renpy.show_screen", "renpy.call_screen", "renpy.predict_screen", "renpy.start_predict_screen",
         ),
+        // Ren'Py shows a placeholder for an image it does not know; lint does not check these.
+        RenpyNameKind.IMAGE to setOf("renpy.show"),
     )
 
     /**
@@ -70,7 +73,14 @@ object RenpyNameCalls {
             "Hide", "ShowMenu", "renpy.hide_screen", "renpy.get_screen", "renpy.has_screen", "renpy.stop_predict_screen",
             "renpy.get_displayable", "renpy.set_focus",
         ),
+        RenpyNameKind.IMAGE to setOf(
+            "renpy.hide", "renpy.showing", "renpy.has_image", "renpy.seen_image", "renpy.can_show",
+            "renpy.get_attributes", "renpy.check_image_attributes",
+        ),
     )
+
+    /** These take only an image's tag (any image of the tag is meant). */
+    private val TAG_ONLY = setOf("renpy.hide", "renpy.get_attributes", "renpy.check_image_attributes")
 
     private val KINDS: Map<String, RenpyNameKind> = buildMap {
         for (table in listOf(GOES_TO, ASKS_ABOUT)) table.forEach { (kind, names) -> names.forEach { put(it, kind) } }
@@ -82,15 +92,17 @@ object RenpyNameCalls {
     /** Whether naming something that does not exist is an error for [callee]. */
     fun mustExist(callee: String): Boolean = GOES_TO.values.any { callee in it }
 
-    fun resolve(kind: RenpyNameKind, context: PsiElement, name: String): List<RenpyDeclaration> = when (kind) {
+    fun resolve(kind: RenpyNameKind, context: PsiElement, name: String, callee: String): List<PsiElement> = when (kind) {
         RenpyNameKind.LABEL -> RenpyIndex.find(RenpyIndexKeys.LABELS, RenpyPsiUtil.fullLabelName(context, name), context.project).toList()
         RenpyNameKind.SCREEN -> RenpyIndex.find(RenpyIndexKeys.SCREENS, name, context.project).toList()
+        RenpyNameKind.IMAGE -> RenpyResolver.resolveImage(context.project, name, tagOnly = callee in TAG_ONLY)
     }
 
     fun variants(kind: RenpyNameKind, context: PsiElement): Array<Any> {
         val (key, icon) = when (kind) {
             RenpyNameKind.LABEL -> RenpyIndexKeys.LABELS to AllIcons.Nodes.Function
             RenpyNameKind.SCREEN -> RenpyIndexKeys.SCREENS to AllIcons.Nodes.Class
+            RenpyNameKind.IMAGE -> return RenpyCompletionVariants.imageNames(context.project).toTypedArray()
         }
         return RenpyIndex.allKeys(key, context.project).map {
             LookupElementBuilder.create(it).withIcon(icon).withTypeText(kind.title.lowercase())
@@ -108,7 +120,11 @@ object RenpyNameCalls {
 /** `Jump("start")` or `Show("inventory")` in Ren'Py code, such as a screen's `action`. */
 class RenpyNameString(node: ASTNode) : ASTWrapperPsiElement(node) {
     val kind: RenpyNameKind
-        get() = if (node.elementType == RenpyElementTypes.SCREEN_STRING) RenpyNameKind.SCREEN else RenpyNameKind.LABEL
+        get() = when (node.elementType) {
+            RenpyElementTypes.SCREEN_STRING -> RenpyNameKind.SCREEN
+            RenpyElementTypes.IMAGE_STRING -> RenpyNameKind.IMAGE
+            else -> RenpyNameKind.LABEL
+        }
 
     /** The name between the quotes. */
     val nameText: String get() = RenpyNameCalls.contents(text)?.first.orEmpty()
@@ -131,7 +147,7 @@ class RenpyNameString(node: ASTNode) : ASTWrapperPsiElement(node) {
 class RenpyNameStringReference(element: RenpyNameString, range: TextRange) :
     PsiPolyVariantReferenceBase<RenpyNameString>(element, range) {
     override fun multiResolve(incompleteCode: Boolean): Array<ResolveResult> =
-        RenpyNameCalls.resolve(element.kind, element, element.nameText).map { PsiElementResolveResult(it) }.toTypedArray()
+        RenpyNameCalls.resolve(element.kind, element, element.nameText, element.callee).map { PsiElementResolveResult(it) }.toTypedArray()
 
     override fun getVariants(): Array<Any> = RenpyNameCalls.variants(element.kind, element)
 
@@ -143,9 +159,12 @@ class RenpyNameStringReference(element: RenpyNameString, range: TextRange) :
         return element
     }
 
-    override fun isReferenceTo(element: PsiElement): Boolean =
-        element is RenpyDeclaration && element.kind == this.element.kind.declKind && super.isReferenceTo(element)
+    override fun isReferenceTo(element: PsiElement): Boolean = isTarget(this.element.kind, element) && super.isReferenceTo(element)
 }
+
+/** An image can also be a file of `images/`; labels and screens are only declarations. */
+private fun isTarget(kind: RenpyNameKind, element: PsiElement): Boolean =
+    if (kind == RenpyNameKind.IMAGE) true else element is RenpyDeclaration && element.kind == kind.declKind
 
 /**
  * `renpy.jump("start")`, `renpy.show_screen("inventory")`, `Jump(...)`, `Show(...)` in Python: in
@@ -186,13 +205,13 @@ class RenpyPythonNameReference(element: PyStringLiteralExpression, range: TextRa
     override fun multiResolve(incompleteCode: Boolean): Array<ResolveResult> {
         // Labels and screens are global names: resolve from the Ren'Py file that holds this Python, if any.
         val context = InjectedLanguageManager.getInstance(element.project).getInjectionHost(element) ?: element
-        return RenpyNameCalls.resolve(kind, context, element.stringValue).map { PsiElementResolveResult(it) }.toTypedArray()
+        val callee = RenpyPythonNameReferenceContributor.callee(element).orEmpty()
+        return RenpyNameCalls.resolve(kind, context, element.stringValue, callee).map { PsiElementResolveResult(it) }.toTypedArray()
     }
 
     override fun getVariants(): Array<Any> = RenpyNameCalls.variants(kind, element)
 
-    override fun isReferenceTo(element: PsiElement): Boolean =
-        element is RenpyDeclaration && element.kind == kind.declKind && super.isReferenceTo(element)
+    override fun isReferenceTo(element: PsiElement): Boolean = isTarget(kind, element) && super.isReferenceTo(element)
 }
 
 /**
@@ -206,6 +225,8 @@ class RenpyNameStringSearcher : QueryExecutorBase<PsiReference, ReferencesSearch
             // A local label (`start.inner`) is found by its last part; the longer name is then checked.
             RenpyDeclKind.LABEL -> declaration.name?.let { RenpyPsiUtil.fullLabelName(declaration, it) }?.substringAfterLast('.')
             RenpyDeclKind.SCREEN -> declaration.name
+            // Strings name an image by its tag and some of its attributes: search for the tag.
+            RenpyDeclKind.IMAGE -> declaration.name?.substringBefore(' ')
             else -> null
         } ?: return
         parameters.optimizer.searchWord(word, parameters.effectiveSearchScope, UsageSearchContext.IN_STRINGS, true, declaration)
@@ -226,7 +247,12 @@ class RenpyUndefinedNameStringInspection : LocalInspectionTool() {
             val kind = RenpyNameCalls.kindOf(callee) ?: return
             val name = reference.canonicalText
             if (name.isEmpty() || (reference as? PsiPolyVariantReference)?.multiResolve(false)?.isNotEmpty() == true) return
-            holder.registerProblem(element, "${kind.title} '$name' is not defined", ProblemHighlightType.LIKE_UNKNOWN_SYMBOL, reference.rangeInElement)
+            // Images can be made in Python (renpy.image) and by the SDK: judged only with an SDK, as a weak warning.
+            val type = if (kind == RenpyNameKind.IMAGE) {
+                if (com.github.enerccio.renpy.index.RenpySdkCommon.dir(element.project) == null) return
+                ProblemHighlightType.WEAK_WARNING
+            } else ProblemHighlightType.LIKE_UNKNOWN_SYMBOL
+            holder.registerProblem(element, "${kind.title} '$name' is not defined", type, reference.rangeInElement)
         }
     }
 }
