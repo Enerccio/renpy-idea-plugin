@@ -81,14 +81,14 @@
         <localInspection language="RenPy" shortName="RenpyUnreachedLabel" groupName="Ren'Py"
                          displayName="Label nothing leads to" enabledByDefault="false" level="WEAK WARNING"
                          implementationClass="com.github.enerccio.renpy.flow.RenpyUnreachedLabelInspection"/>
-        <psi.referenceContributor language="Python" implementation="com.github.enerccio.renpy.resolve.RenpyPythonLabelReferenceContributor"/>
-        <referencesSearch implementation="com.github.enerccio.renpy.resolve.RenpyLabelStringSearcher"/>
+        <psi.referenceContributor language="Python" implementation="com.github.enerccio.renpy.resolve.RenpyPythonNameReferenceContributor"/>
+        <referencesSearch implementation="com.github.enerccio.renpy.resolve.RenpyNameStringSearcher"/>
         <localInspection language="RenPy" shortName="RenpyUndefinedLabelString" groupName="Ren'Py"
-                         displayName="Undefined label in Jump() or Call()" enabledByDefault="true" level="WARNING"
-                         implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection"/>
+                         displayName="Undefined label or screen in Jump(), Call(), Show() and the like" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedNameStringInspection"/>
         <localInspection language="Python" shortName="RenpyUndefinedLabelStringPython" groupName="Ren'Py"
-                         displayName="Undefined label in renpy.jump() or Jump() (Python)" enabledByDefault="true" level="WARNING"
-                         implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection"/>
+                         displayName="Undefined label or screen in renpy.jump(), renpy.show_screen() and the like (Python)" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedNameStringInspection"/>
         <localInspection language="RenPy" shortName="RenpyUnreachableStatement" groupName="Ren'Py"
                          displayName="Unreachable statement" enabledByDefault="true" level="WARNING"
                          implementationClass="com.github.enerccio.renpy.inspection.RenpyUnreachableStatementInspection"/>

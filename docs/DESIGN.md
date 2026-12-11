@@ -97,7 +97,7 @@ The SDK's `renpy/common/*.rpy` files are indexed as library sources, so builtins
 | `jump expression …` | not resolved, no warning |
 | `show/scene/hide tag attrs` | image declaration or image file; attributes resolve as a set |
 | say who (`e "Hello"`) | character `define` |
-| `use x`, `ShowScreen("x")`, `renpy.show_screen("x")` | screen |
+| `use x`, `show/call/hide screen x`, `Show("x")`, `renpy.show_screen("x")` | screen |
 | `at x`, transform names in ATL | transform |
 | `with x` | transition (store var or SDK builtin) |
 | `style x`, `style_prefix`, `style "x"` | style |
@@ -105,7 +105,11 @@ The SDK's `renpy/common/*.rpy` files are indexed as library sources, so builtins
 
 Rename covers labels, screens, characters, transforms and styles, including the string forms in Python calls.
 
-- **As built (labels in strings).** The first argument of `Jump`, `Call`, `Start`, `Replay`, `renpy.jump`, `renpy.call`, `renpy.call_in_new_context`, `renpy.jump_out_of_context`, `renpy.call_replay` and `ui.jumps`/`ui.callsinnewcontext`/`ui.jumpsoutofcontext` is a label reference; so is that of `renpy.has_label`, `renpy.seen_label` and `renpy.mark_label_seen`/`unseen`, which only ask about one. In Ren'Py code (screen actions) the parser wraps the string as `LABEL_STRING`; in Python (injected into Ren'Py files, or a game's `.py` modules) a reference contributor adds the reference to the string literal. A references-search executor looks for the label's name in strings, so find usages and rename reach them. Undefined labels in the calls that go somewhere are reported ("Undefined label in Jump() or Call()"). Not yet: the string forms for screens (`ShowScreen("x")`, `renpy.show_screen("x")`) and the other kinds.
+- **As built (labels and screens in strings).** The first argument of these calls is a reference (`RenpyNameCalls`):
+  - labels: `Jump`, `Call`, `Start`, `Replay`, `renpy.jump`, `renpy.call`, `renpy.call_in_new_context`, `renpy.jump_out_of_context`, `renpy.call_replay`, `ui.jumps`/`ui.callsinnewcontext`/`ui.jumpsoutofcontext`; and, only asking about one, `renpy.has_label`, `renpy.seen_label`, `renpy.mark_label_seen`/`unseen`;
+  - screens: `Show`, `ToggleScreen`, `ShowTransient`, `renpy.show_screen`, `renpy.call_screen`, `renpy.predict_screen`, `renpy.start_predict_screen`; and, taking a tag or only asking, `Hide`, `ShowMenu` (falls back to a label `<name>_screen`), `renpy.hide_screen`, `renpy.get_screen`, `renpy.has_screen`, `renpy.stop_predict_screen`, `renpy.get_displayable`, `renpy.set_focus`.
+
+  In Ren'Py code (screen actions) the parser wraps the string as `LABEL_STRING` or `SCREEN_STRING` (`RenpyNameString`); in Python (injected into Ren'Py files, or a game's `.py` modules) a reference contributor adds the reference to the string literal. A references-search executor looks for the name in strings, so find usages and rename reach them. A name that does not exist is reported for the calls that need it ("Undefined label or screen in Jump(), Call(), Show() and the like"), never for those that take a tag or only ask. Not yet: string forms of the other kinds (images in `renpy.show("x")`, transforms).
 
 ### 4.5 Python
 

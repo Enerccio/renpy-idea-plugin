@@ -3,7 +3,8 @@ package com.github.enerccio.renpy.lang
 import com.github.enerccio.renpy.psi.RenpyElementTypes as E
 import com.github.enerccio.renpy.psi.RenpyStubTypes as S
 import com.github.enerccio.renpy.lang.RenpyTokenTypes as T
-import com.github.enerccio.renpy.resolve.RenpyLabelCalls
+import com.github.enerccio.renpy.resolve.RenpyNameCalls
+import com.github.enerccio.renpy.resolve.RenpyNameKind
 import com.intellij.lang.ASTNode
 import com.intellij.lang.PsiBuilder
 import com.intellij.lang.PsiParser
@@ -58,9 +59,8 @@ class RenpyParser : PsiParser {
             T.LPAR, T.LBRACKET, T.LBRACE -> depth++
             T.RPAR, T.RBRACKET, T.RBRACE -> if (depth > 0) depth--
         }
-        // `Jump("x")`, `Call("x")`, ... outside Python code (screen actions): the string names a label.
-        val labelString = !inPython && b.tokenType == T.STRING && lastToken == T.LPAR &&
-            RenpyLabelCalls.isLabelCall(calleeBeforeParen)
+        // `Jump("x")`, `Show("x")`, ... outside Python code (screen actions): the string names a label or a screen.
+        val nameString = if (!inPython && b.tokenType == T.STRING && lastToken == T.LPAR) RenpyNameCalls.kindOf(calleeBeforeParen) else null
         when (b.tokenType) {
             T.IDENTIFIER, T.KEYWORD, T.PY_KEYWORD -> callee = if (lastToken == T.DOT && callee.isNotEmpty()) "$callee.${tokenText()}" else tokenText()
             T.DOT -> {}
@@ -70,10 +70,10 @@ class RenpyParser : PsiParser {
         lastToken = b.tokenType
         lastTokenText = tokenText()
         inLine = true
-        if (labelString) {
+        if (nameString != null) {
             val m = b.mark()
             b.advanceLexer()
-            m.done(E.LABEL_STRING)
+            m.done(if (nameString == RenpyNameKind.SCREEN) E.SCREEN_STRING else E.LABEL_STRING)
         } else {
             b.advanceLexer()
         }

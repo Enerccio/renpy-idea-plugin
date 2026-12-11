@@ -39,7 +39,7 @@ class RenpyParserDefinition : ParserDefinition {
         is RenpyReferenceElementType -> RenpyReferenceElement(node)
         RenpyElementTypes.NAME -> RenpyNameElement(node)
         RenpyElementTypes.PYTHON_CODE -> RenpyPythonCode(node)
-        RenpyElementTypes.LABEL_STRING -> com.github.enerccio.renpy.resolve.RenpyLabelString(node)
+        RenpyElementTypes.LABEL_STRING, RenpyElementTypes.SCREEN_STRING -> com.github.enerccio.renpy.resolve.RenpyNameString(node)
         else -> RenpyStatement(node)
     }
 

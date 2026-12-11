@@ -277,15 +277,22 @@ class RenpyIdeUiTest {
                         var resolver = K("com.github.enerccio.renpy.resolve.RenpyResolver").getField("INSTANCE").get(null);
                         var tools = [K("com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection").newInstance(),
                                      K("com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection").newInstance(),
-                                     K("com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection").newInstance(),
+                                     K("com.github.enerccio.renpy.resolve.RenpyUndefinedNameStringInspection").newInstance(),
                                      K("com.github.enerccio.renpy.inspection.RenpyUnreachableStatementInspection").newInstance(),
                                      K("com.github.enerccio.renpy.inspection.RenpyTextTagInspection").newInstance()];
                         var im = com.intellij.codeInspection.InspectionManager.getInstance(project);
-                        var problems = [], refs = 0, samples = {};
+                        var problems = [], refs = 0, samples = {}, nameStrings = 0, unresolvedStrings = [];
+                        var nameStringClass = K("com.github.enerccio.renpy.resolve.RenpyNameString");
                         for (var i = 0; i < files.length; i++) {
                             var psi = com.intellij.psi.PsiManager.getInstance(project).findFile(files[i]);
                             var all = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(psi, refClass).toArray();
                             refs += all.length;
+                            var ns = com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(psi, nameStringClass).toArray();
+                            for (var n = 0; n < ns.length; n++) {
+                                nameStrings++;
+                                var r = ns[n].getReference();
+                                if (r == null || r.multiResolve(false).length == 0) unresolvedStrings.push(ns[n].getText());
+                            }
                             for (var j = 0; j < all.length; j++) {
                                 var key = all[j].getKind() + ":" + all[j].getRefName();
                                 if (samples[key] === undefined) {
@@ -300,7 +307,7 @@ class RenpyIdeUiTest {
                         }
                         var picks = ["TRANSITION:dissolve", "CHARACTER:s", "LABEL:rightaway", "IMAGE:sylvie green smile", "IMAGE:bg meadow"];
                         var shown = picks.map(function (k) { return k + "=" + samples[k]; }).join(", ");
-                        return "files=" + files.length + "; refs=" + refs + "; problems=[" + problems.join(" | ") + "]; " + shown;
+                        return "files=" + files.length + "; refs=" + refs + "; nameStrings=" + nameStrings + " unresolved=[" + unresolvedStrings.join(",") + "]; problems=[" + problems.join(" | ") + "]; " + shown;
                       });
                     }}), new com.intellij.openapi.progress.EmptyProgressIndicator());
                 }
@@ -310,6 +317,8 @@ class RenpyIdeUiTest {
         }
         println("game script check: $result")
         assertTrue(result, result.contains("problems=[]"))
+        // ShowMenu("history"), ShowMenu("save"), ... in the game's own screens all lead to their screens.
+        assertTrue(result, Regex("nameStrings=([1-9]\\d*) unresolved=\\[]").containsMatchIn(result))
         assertTrue(result, result.contains("TRANSITION:dissolve=SDK/renpy/common/"))
         assertTrue(result, result.contains("CHARACTER:s=GAME/game/script.rpy"))
         assertTrue(result, result.contains("IMAGE:sylvie green smile=GAME/game/images/sylvie green smile.png"))

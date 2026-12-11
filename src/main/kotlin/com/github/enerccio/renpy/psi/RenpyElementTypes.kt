@@ -46,6 +46,9 @@ object RenpyElementTypes {
     /** The string of `Jump("x")`, `Call("x")`, ... in Ren'Py code (screen actions): a label's name. */
     @JvmField val LABEL_STRING = RenpyElementType("LABEL_STRING")
 
+    /** The string of `Show("x")`, `ToggleScreen("x")`, ... in Ren'Py code: a screen's name. */
+    @JvmField val SCREEN_STRING = RenpyElementType("SCREEN_STRING")
+
     // References
     @JvmField val LABEL_REF = RenpyReferenceElementType("LABEL_REF", RenpyRefKind.LABEL)
     @JvmField val SCREEN_REF = RenpyReferenceElementType("SCREEN_REF", RenpyRefKind.SCREEN)
@@ -57,6 +60,6 @@ object RenpyElementTypes {
 }
 
 object RenpyFileStubType : IStubFileElementType<PsiFileStub<RenpyFile>>("RENPY_FILE", RenpyLanguage) {
-    override fun getStubVersion(): Int = 6
+    override fun getStubVersion(): Int = 7
     override fun getExternalId(): String = "renpy.FILE"
 }
