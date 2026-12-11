@@ -28,9 +28,9 @@
       <li>New Project: a Ren'Py game made by the selected SDK's own template, with resolution and colours</li>
       <li>Ren'Py Debug Server: debug games started from the Ren'Py launcher, a terminal or a build</li>
       <li>Distribute: build the game's packages from a run configuration</li>
-      <li>Translations: dialogue and its translate blocks linked both ways, dialogue missing a
-          language and translations of dialogue that no longer exists reported, and translations
-          generated with the SDK's own translate command (Tools menu)</li>
+      <li>Translations: dialogue and its translate blocks, and menu choices and _() strings and their
+          translate strings blocks, linked both ways; what a language is missing and translations
+          nothing uses reported; translations generated with the SDK's own translate command (Tools menu)</li>
       <li>Story graph: a "Ren'Py Story" tool window showing the game's labels and how jumps,
           calls, menu choices, fall-throughs and screen actions connect them</li>
       <li>Dialogue statistics, counted as Ren'Py's lint counts them: blocks, words and characters
@@ -75,6 +75,14 @@
                          displayName="Translation of dialogue that no longer exists" enabledByDefault="true" level="WARNING"
                          implementationClass="com.github.enerccio.renpy.translation.RenpyStaleTranslationInspection"/>
         <codeInsight.lineMarkerProvider language="RenPy" implementationClass="com.github.enerccio.renpy.translation.RenpyTranslationLineMarkerProvider"/>
+        <fileBasedIndex implementation="com.github.enerccio.renpy.translation.RenpyStringIndex"/>
+        <codeInsight.lineMarkerProvider language="RenPy" implementationClass="com.github.enerccio.renpy.translation.RenpyStringTranslationLineMarkerProvider"/>
+        <localInspection language="RenPy" shortName="RenpyUntranslatedString" groupName="Ren'Py"
+                         displayName="Menu choice or _() string not translated" enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.github.enerccio.renpy.translation.RenpyUntranslatedStringInspection"/>
+        <localInspection language="RenPy" shortName="RenpyStaleStringTranslation" groupName="Ren'Py"
+                         displayName="Translation of a string no script has" enabledByDefault="true" level="WEAK WARNING"
+                         implementationClass="com.github.enerccio.renpy.translation.RenpyStaleStringTranslationInspection"/>
         <fileBasedIndex implementation="com.github.enerccio.renpy.translation.RenpyTranslationIndex"/>
         <toolWindow id="Ren'Py Story" anchor="right" icon="AllIcons.Toolwindows.ToolWindowHierarchy" doNotActivateOnStart="true"
                     factoryClass="com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory"/>

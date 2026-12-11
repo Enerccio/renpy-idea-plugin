@@ -150,7 +150,11 @@ Rename covers labels, screens, characters, transforms and styles, including the 
 - **Inspections.** Dialogue missing one of the project's languages (weak warning, only once translations exist; quick fix: generate). A translation whose identifier no dialogue has, which Ren'Py ignores (quick fix: remove it with its comment).
 - **Generation.** Tools | Generate Ren'Py Translations runs `<sdk renpy> <game base> translate <language> [--empty] [--strings-only]`, as the launcher does, and refreshes `game/tl`.
 - **Parsing.** A block of a statement the parser does not know (a creator-defined statement such as the tutorial's `example:`, registered with `block="script"`) is read as script, so its labels and dialogue count; `testcase`/`testsuite` blocks keep their own language.
-- Not yet: `translate strings` (menu choices, `_()`), and `translate python`/`style` blocks beyond parsing.
+- **String translations (v0.10).** `RenpyStrings` finds the strings `translate <language> strings:` blocks translate as Ren'Py's `scanstrings` does: menu choices and menu captions (Lexer strings, `%%` read as `%`), and the arguments of `_()`, `__()`, `___()` and `_p()` found by its `STRING_RE` in each file with comments left out, read as Python literals (`PyStringLiteral`; `_p` reflows paragraphs as `renpy.minstore._p`). `old` lines are read as Python literals too, as Ren'Py's `literal_eval` does. The file index `renpy.strings` keeps, by text, where each string is (the game and `renpy/common`), every string literal's meaning, and the `old` lines by language. Checked against Ren'Py: `translate` into a new language writes exactly the strings found here (The Question 427, the tutorial 559, with `renpy/common` minus what it ranks above priority 299), and `translate <language> --count` reports exactly as many missing as found here (The Question: French 85, Czech 52, Japanese 29).
+  - Gutter icons link a string to its `old` lines and back.
+  - "Menu choice or _() string not translated" (weak warning) on the game's own strings, with the generate fix.
+  - "Translation of a string no script has" (weak warning, greyed) on `old` lines no script of the game or of the SDK has, read either as Ren'Py or as Python; any literal counts, as the text displayable translates every string it shows. The fix removes the `old`/`new` pair and the comment above it. The Question's translations carry 361 such strings, from older Ren'Py versions.
+- Not yet: `translate python` and `translate style` blocks beyond parsing.
 
 ### 4.8 Story graph (v0.7)
 
@@ -332,8 +336,11 @@ Lint-exact counts by speaker, label, file and translation in a Statistics tab.
 **v0.9 — inspections**
 Unreachable statements, text tags, `define` changed at runtime, tabs and first-line indentation, and Ren'Py's lint shown in the editor; all checked against Ren'Py.
 
+**v0.10 — string translations**
+Menu choices and `_()` strings linked to their `translate strings` blocks, untranslated and unused ones reported; matching Ren'Py's own `translate` and `--count`.
+
 **Later**
-`translate strings` support (menu choices, `_()`), image and audio asset views, a formatter for indentation-safe cleanups.
+Image and audio asset views, a formatter for indentation-safe cleanups.
 
 v0.1 puts the SDK and run work first. It is what you envisioned, it is independently useful, and it validates the riskiest platform assumptions early: the bundled interpreter for code insight, launching from the SDK, and pydevd inside Ren'Py.
 

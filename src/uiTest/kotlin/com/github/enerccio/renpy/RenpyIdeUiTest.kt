@@ -661,6 +661,53 @@ class RenpyIdeUiTest {
         }
     }
 
+    /** The Question's menu choices and `_()` strings, and its `translate … strings:` blocks. */
+    @Test
+    fun tba_stringTranslations() {
+        val report = js(
+            """
+            var holder = [""];
+            app.runReadAction(new java.lang.Runnable({ run: function () {
+                var st = K("com.github.enerccio.renpy.translation.RenpyStringTranslations").getField("INSTANCE").get(null);
+                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game");
+                var languages = st.languages(project);
+                var strings = 0, untranslated = [], olds = 0, stale = [];
+                com.intellij.openapi.vfs.VfsUtilCore.iterateChildrenRecursively(base, null, function (f) {
+                    if (f.isDirectory() || f.getExtension() != "rpy") return true;
+                    var psi = com.intellij.psi.PsiManager.getInstance(project).findFile(f);
+                    if (String(f.getPath()).indexOf("/game/tl/") < 0) {
+                        var it = st.stringsOf(psi).values().iterator();
+                        while (it.hasNext()) {
+                            var text = it.next(); strings++;
+                            var have = new java.util.HashSet();
+                            var list = st.translations(project, text);
+                            for (var j = 0; j < list.size(); j++) have.add(list.get(j).getLanguage());
+                            if (!have.containsAll(languages)) untranslated.push(text);
+                        }
+                    } else {
+                        var ot = st.translationsOf(psi).values().iterator();
+                        while (ot.hasNext()) {
+                            var o = ot.next(); olds++;
+                            if (!st.isUsed(project, o.getText())) stale.push(o.getLanguage() + ":" + o.getText());
+                        }
+                    }
+                    return true;
+                });
+                var history = st.translations(project, "History");
+                var langs = new java.util.TreeSet();
+                for (var j = 0; j < history.size(); j++) langs.add(history.get(j).getLanguage());
+                holder[0] = "strings=" + strings + " untranslated=" + untranslated.length + " " + untranslated.slice(0, 5) +
+                    " olds=" + olds + " stale=" + stale.length + " " + stale.slice(0, 8) +
+                    " historyIn=" + langs + " historySources=" + st.sources(project, "History").size();
+            } }));
+            holder[0];
+            """.trimIndent(),
+        )
+        println("string translations: $report")
+        assertTrue(report, report.contains("historyIn=[czech, danish, french, italian, japanese, korean, malay, russian, schinese, spanish, tchinese, ukrainian]"))
+        assertTrue(report, Regex("historySources=[1-9]").containsMatchIn(report))
+    }
+
     @Test
     fun tc_storyGraphToolWindow() {
         js(

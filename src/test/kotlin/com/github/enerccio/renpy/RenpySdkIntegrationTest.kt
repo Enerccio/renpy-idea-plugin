@@ -321,6 +321,78 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         }
     }
 
+    /** Ren'Py's own list of a game's strings (`translate` into a new language) against the plugin's. */
+    private fun assertStringsMatchRenpy(sdk: com.github.enerccio.renpy.sdk.RenpySdk, game: String) {
+        val copy = java.nio.file.Files.createTempDirectory("renpy-strings")
+        try {
+            java.io.File(sdk.home.toFile(), "$game/game").copyRecursively(copy.resolve("game").toFile())
+            copy.toFile().walk().filter { it.extension == "rpyc" }.forEach { it.delete() }
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), copy.toString(), "translate", "zzcheck")
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            val generated = copy.resolve("game/tl/zzcheck").toFile()
+            assertTrue(output.stdout + output.stderr, generated.isDirectory)
+            val expected = generated.walk().filter { it.isFile && it.extension == "rpy" }
+                .flatMap { com.github.enerccio.renpy.translation.RenpyStrings.translations(it.readText()).map { t -> t.text } }.toSet()
+
+            val ours = ourStrings(sdk, copy)
+            val missing = expected - ours
+            val extra = ours - expected
+            assertTrue("$game: ${expected.size} strings; missing=${missing.take(20)} extra=${extra.take(20)}", missing.isEmpty() && extra.isEmpty())
+            println("$game strings: ${expected.size}")
+        } finally {
+            copy.toFile().deleteRecursively()
+        }
+    }
+
+    /** The strings the plugin finds in the game at [base] and in renpy/common, as `translate` would write them. */
+    private fun ourStrings(sdk: com.github.enerccio.renpy.sdk.RenpySdk, base: Path): Set<String> {
+        val factory = com.intellij.psi.PsiFileFactory.getInstance(project)
+        fun scan(f: java.io.File) = com.github.enerccio.renpy.translation.RenpyStrings.scan(
+            factory.createFileFromText(f.name, com.github.enerccio.renpy.lang.RenpyLanguage, f.readText().removePrefix("\uFEFF")),
+        ).map { it.text }
+        val gameFiles = base.resolve("game").toFile().walk()
+            .filter { it.isFile && (it.extension == "rpy" || it.extension == "rpym") && !it.path.contains("/tl/") }
+        // renpy/common, but not what scanstrings ranks above priority 299 (developer, console, obsolete).
+        val common = sdk.home.resolve("renpy/common").toFile()
+        val commonFiles = common.walk().filter { f ->
+            val rel = f.relativeTo(common).path
+            f.isFile && (f.extension == "rpy" || f.extension == "rpym") &&
+                listOf("_compat/", "_layout/", "00layout.rpy", "00console.rpy", "_developer/").none { rel.startsWith(it) }
+        }
+        return (gameFiles + commonFiles).flatMap { scan(it) }.toSet()
+    }
+
+    /** Ren'Py's own count of a language's missing string translations against the plugin's. */
+    fun testMissingStringTranslationsMatchRenpysCount() {
+        val sdk = sdk ?: return
+        val copy = java.nio.file.Files.createTempDirectory("renpy-count")
+        try {
+            java.io.File(sdk.home.toFile(), "the_question/game").copyRecursively(copy.resolve("game").toFile())
+            copy.toFile().walk().filter { it.extension == "rpyc" }.forEach { it.delete() }
+            val strings = ourStrings(sdk, copy)
+            for (language in listOf("french", "czech", "japanese")) {
+                val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), copy.toString(), "translate", language, "--count")
+                val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+                val counted = Regex("""(\d+) missing string translations""").find(output.stdout)?.groupValues?.get(1)?.toInt()
+                assertNotNull(output.stdout + output.stderr, counted)
+                val translated = copy.resolve("game/tl/$language").toFile().walk().filter { it.isFile && it.extension == "rpy" }
+                    .flatMap { com.github.enerccio.renpy.translation.RenpyStrings.translations(it.readText()) }
+                    .filter { it.language == language }.mapTo(HashSet()) { it.text }
+                assertEquals(language + ": " + (strings - translated).take(12).map { com.github.enerccio.renpy.translation.RenpyStringTranslations.shown(it) }, counted, (strings - translated).size)
+            }
+        } finally {
+            copy.toFile().deleteRecursively()
+        }
+    }
+
+    fun testTranslatableStringsOfTheQuestionMatchRenpy() {
+        assertStringsMatchRenpy(sdk ?: return, "the_question")
+    }
+
+    fun testTranslatableStringsOfTheTutorialMatchRenpy() {
+        assertStringsMatchRenpy(sdk ?: return, "tutorial")
+    }
+
     // RenpyPythonSdkBridge is not covered here: in unit tests PyCharm cannot locate its Python
     // helpers ("python-ce/lib/modules should be lib directory"), so no interpreter can be
     // introspected. It is checked in a sandbox IDE (./gradlew runIde) instead.
