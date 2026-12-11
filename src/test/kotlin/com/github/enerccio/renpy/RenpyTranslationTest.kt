@@ -32,6 +32,28 @@ class RenpyTranslationTest : BasePlatformTestCase() {
         myFixture.checkHighlighting(false, false, true)
     }
 
+    /** Each paragraph of a monologue string has a translation of its own (identifiers from Ren'Py). */
+    fun testMonologueIsTranslatedParagraphByParagraph() {
+        myFixture.enableInspections(RenpyUntranslatedDialogueInspection(), RenpyStaleTranslationInspection())
+        val monologue = "label start:\n    e \"\"\"\n    This is the first paragraph,\n    which goes on   over two lines.\n\n" +
+            "    This is the second one.\n    \"\"\"\n"
+        addFrench("start_6cbed23f")
+        val script = myFixture.addFileToProject("game/script.rpy", monologue)
+        myFixture.configureFromExistingVirtualFile(script.virtualFile)
+        assertEquals(
+            listOf("Not translated into french"),
+            myFixture.doHighlighting().mapNotNull { it.description }.filter { it.startsWith("Not translated") },
+        )
+        // With the second paragraph translated too, nothing is missing, and neither block is stale.
+        val tl = myFixture.addFileToProject(
+            "game/tl/french/more.rpy", "translate french start_710a95d4:\n    e \"Le second.\"\n",
+        )
+        assertTrue(myFixture.doHighlighting().none { it.description?.startsWith("Not translated") == true })
+        assertNotNull(RenpyTranslations.source(project, "start_710a95d4"))
+        myFixture.configureFromExistingVirtualFile(tl.virtualFile)
+        assertTrue(myFixture.doHighlighting().none { it.description?.contains("not used") == true })
+    }
+
     fun testNoTranslationsNoReports() {
         myFixture.enableInspections(RenpyUntranslatedDialogueInspection())
         myFixture.configureByText("script.rpy", script)

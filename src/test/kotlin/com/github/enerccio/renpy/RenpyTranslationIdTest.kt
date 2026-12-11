@@ -8,7 +8,7 @@ import java.io.File
 class RenpyTranslationIdTest : BasePlatformTestCase() {
     private fun idsOf(text: String): List<String> {
         val file = myFixture.configureByText("script.rpy", text)
-        return RenpyTranslationIds.ids(file).values.toList()
+        return RenpyTranslationIds.ids(file).values.flatten()
     }
 
     /** Identifiers taken from The Question's own tl/french/script.rpy. */
@@ -31,6 +31,31 @@ class RenpyTranslationIdTest : BasePlatformTestCase() {
         assertEquals("\"a \\ b\"", SayCode.parse("\"a\\ \\ b\"")!!.code)
         assertEquals("\"Eileen\" \"Hi\"", SayCode.parse("\"Eileen\" \"Hi\"")!!.code)
         assertEquals("\"Hi\" id custom", SayCode.parse("\"Hi\" id custom")!!.code)
+    }
+
+    /**
+     * Monologue strings: one identifier per paragraph, with every `rpy monologue` mode. Expected
+     * identifiers and lines are those `renpy translate` wrote for this file (RenpySdkIntegrationTest
+     * checks them against a live SDK).
+     */
+    fun testMonologueParagraphsGetAnIdentifierEach() {
+        val text = javaClass.getResource("/monologue/script.rpy")!!.readText()
+        val file = myFixture.configureByText("script.rpy", text)
+        val document = myFixture.editor.document
+        val found = RenpyTranslationIds.ids(file).flatMap { (say, ids) ->
+            val line = document.getLineNumber(say.textRange.startOffset) + 1
+            ids.map { id -> "${line + com.github.enerccio.renpy.translation.RenpyTranslationIds.lineOffset(file, id)} $id" }
+        }
+        assertEquals(
+            listOf(
+                "6 start_6cbed23f", "9 start_710a95d4", "13 start_d0a68830", "16 start_69934c7d", "18 start_1e2b2d02",
+                "21 start_55bc98ef", "25 start_f00ba031", "28 start_4a4963ec", "30 start_d26aaa9d", "32 start_7edf64c7",
+                "37 mono_custom", "40 start_625ab2a1", "42 start_625ab2a1_1", "46 start_ce585091", "49 start_3ca7c765",
+                "51 start_c7d172cd", "60 single_c3a2ee49", "61 single_1a4a2eeb", "62 single_50478419", "67 single_934476f7",
+                "68 single_18d703d5", "74 single_8cb63d3c",
+            ),
+            found,
+        )
     }
 
     fun testDuplicatesGetASuffixAndExplicitIdsWin() {
@@ -67,7 +92,7 @@ class RenpyTranslationIdTest : BasePlatformTestCase() {
                 val source = File(gameDir, path)
                 if (!source.exists()) continue
                 val psi = myFixture.addFileToProject("$game/$path", source.readText().replace("\r\n", "\n"))
-                val ids = RenpyTranslationIds.ids(psi).values.toSet()
+                val ids = RenpyTranslationIds.ids(psi).values.flatten().toSet()
                 for (entry in entries) {
                     checked++
                     // Identifiers are hashes: the line comments of old translation files may be stale.

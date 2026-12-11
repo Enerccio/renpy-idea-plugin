@@ -141,7 +141,7 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
             val generated = java.io.File(game, "tl/testlang/script.rpy").readText()
             val translated = Regex("""(?m)^translate testlang (\w+):""").findAll(generated).map { it.groupValues[1] }.toSet() - "strings"
             val script = myFixture.configureByText("script.rpy", java.io.File(game, "script.rpy").readText())
-            val ids = com.github.enerccio.renpy.translation.RenpyTranslationIds.ids(script).values.toSet()
+            val ids = com.github.enerccio.renpy.translation.RenpyTranslationIds.ids(script).values.flatten().toSet()
             assertTrue("${ids.size} ids", ids.size > 50)
             assertEquals(translated, ids)
         } finally {
@@ -380,6 +380,34 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
                     .filter { it.language == language }.mapTo(HashSet()) { it.text }
                 assertEquals(language + ": " + (strings - translated).take(12).map { com.github.enerccio.renpy.translation.RenpyStringTranslations.shown(it) }, counted, (strings - translated).size)
             }
+        } finally {
+            copy.toFile().deleteRecursively()
+        }
+    }
+
+    /** Monologue strings in every `rpy monologue` mode: Ren'Py's identifiers and lines for each paragraph. */
+    fun testMonologueIdentifiersMatchRenpy() {
+        val sdk = sdk ?: return
+        val copy = java.nio.file.Files.createTempDirectory("renpy-monologue")
+        try {
+            val text = javaClass.getResource("/monologue/script.rpy")!!.readText()
+            java.nio.file.Files.createDirectories(copy.resolve("game"))
+            java.nio.file.Files.writeString(copy.resolve("game/script.rpy"), text)
+            val cmd = com.intellij.execution.configurations.GeneralCommandLine(sdk.launcher.toString(), copy.toString(), "translate", "zz")
+            val output = com.intellij.execution.util.ExecUtil.execAndGetOutput(cmd, 5 * 60 * 1000)
+            val generated = copy.resolve("game/tl/zz/script.rpy").toFile()
+            assertTrue(output.stdout + output.stderr, generated.isFile)
+            val expected = Regex("""(?m)^# game/script\.rpy:(\d+)\r?\ntranslate zz (\w+):""").findAll(generated.readText())
+                .map { "${it.groupValues[1]} ${it.groupValues[2]}" }.toList()
+
+            val file = myFixture.configureByText("script.rpy", text)
+            val document = myFixture.editor.document
+            val ours = com.github.enerccio.renpy.translation.RenpyTranslationIds.ids(file).flatMap { (say, ids) ->
+                    val line = document.getLineNumber(say.textRange.startOffset) + 1
+                ids.map { id -> "${line + com.github.enerccio.renpy.translation.RenpyTranslationIds.lineOffset(file, id)} $id" }
+            }
+            assertTrue(expected.size > 20)
+            assertEquals(expected, ours)
         } finally {
             copy.toFile().deleteRecursively()
         }

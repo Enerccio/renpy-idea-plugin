@@ -16,33 +16,49 @@ import java.security.MessageDigest
  * (`Say.get_code`), prefixed by the label it follows, made unique within the file.
  */
 object RenpyTranslationIds {
-    /** Every say statement of [file] with its identifier, in document order. */
-    fun ids(file: PsiFile): Map<PsiElement, String> = CachedValuesManager.getCachedValue(file) {
+    /**
+     * Every say statement of [file] with its identifiers, in document order: one, or one per
+     * paragraph of a monologue (triple-quoted) string, which Ren'Py makes a say statement each.
+     */
+    fun ids(file: PsiFile): Map<PsiElement, List<String>> = computed(file).ids
+
+    /** The line of the dialogue with [id] in [file], counted from the say statement's first line (0 unless a monologue). */
+    fun lineOffset(file: PsiFile, id: String): Int = computed(file).lineOffsets[id] ?: 0
+
+    private class Computed(val ids: Map<PsiElement, List<String>>, val lineOffsets: Map<String, Int>)
+
+    private fun computed(file: PsiFile): Computed = CachedValuesManager.getCachedValue(file) {
         CachedValueProvider.Result.create(compute(file), file)
     }
 
-    fun idOf(say: PsiElement): String? = ids(say.containingFile ?: return null)[say]
+    fun idsOf(say: PsiElement): List<String> = ids(say.containingFile ?: return emptyList())[say].orEmpty()
 
     /** The say statement of [file] that has [id]. */
-    fun sayWithId(file: PsiFile, id: String): PsiElement? = ids(file).entries.firstOrNull { it.value == id }?.key
+    fun sayWithId(file: PsiFile, id: String): PsiElement? = ids(file).entries.firstOrNull { id in it.value }?.key
 
     /**
      * Mirrors `Restructurer.callback`: each statement list is walked in order, nested blocks
      * first; `voice` and `nvl clear` wait for the next say line and share its translation; a group
      * that ends without a say gets an identifier of its own (mapped to its first statement).
      */
-    private fun compute(file: PsiFile): Map<PsiElement, String> {
-        val result = LinkedHashMap<PsiElement, String>()
+    private fun compute(file: PsiFile): Computed {
+        val result = LinkedHashMap<PsiElement, MutableList<String>>()
+        val lineOffsets = HashMap<String, Int>()
         var label: String? = null
         val used = HashSet<String>()
         // Identifiers set with `id` are taken before any are made.
         val explicit = HashSet<String>()
         com.intellij.psi.util.PsiTreeUtil.processElements(file) { e ->
-            if (e.node.elementType == RenpyElementTypes.SAY) SayCode.parse(e.text)?.explicitId?.let { explicit += it }
+            if (e.node.elementType == RenpyElementTypes.SAY) SayCode.parseAll(e.text)?.singleOrNull()?.explicitId?.let { explicit += it }
             true
         }
 
-        fun create(group: List<PsiElement>, codes: List<String>, explicitId: String?) {
+        /** A statement of a group: a say line (or one paragraph of one) with its code, or a translatable statement. */
+        class Entry(val element: PsiElement, val sayCode: String?, val line: String, val lineOffset: Int = 0)
+
+        fun create(group: List<Entry>, explicitId: String?) {
+            // With a say in the group, only say statements count (config.tlid_only_considers_say).
+            val codes = if (group.any { it.sayCode != null }) group.mapNotNull { it.sayCode } else group.map { it.line }
             val digest = md5(codes)
             val base = (label?.replace('.', '_')?.plus("_") ?: "") + digest
             var id = base
@@ -50,30 +66,41 @@ object RenpyTranslationIds {
             while (id in used || id in explicit) id = base + "_" + (++i)
             used += id
             if (explicitId != null) used += explicitId
-            val target = group.lastOrNull { it.node.elementType == RenpyElementTypes.SAY } ?: group.first()
-            result[target] = explicitId ?: id
+            val target = group.lastOrNull { it.sayCode != null } ?: group.first()
+            result.getOrPut(target.element) { ArrayList() } += explicitId ?: id
+            if (target.lineOffset != 0) lineOffsets[explicitId ?: id] = target.lineOffset
         }
 
-        fun processList(statements: List<PsiElement>) {
-            val group = ArrayList<PsiElement>()
+        fun processList(statements: List<PsiElement>, inheritedDelimiter: String) {
+            // `rpy monologue` sets how the rest of the block (and blocks in it) splits monologue strings.
+            var delimiter = inheritedDelimiter
+            val group = ArrayList<Entry>()
             fun flush() {
-                if (group.isNotEmpty()) create(group, group.map { statementLine(it) }, null)
+                if (group.isNotEmpty()) create(ArrayList(group), null)
                 group.clear()
             }
             fun say(e: PsiElement, interact: Boolean) {
-                val code = SayCode.parse(e.text, interact)
-                if (code == null) {
+                val paragraphs = SayCode.parseAll(e.text, interact, delimiter)
+                if (paragraphs == null) {
                     flush()
                     return
                 }
-                group += e
-                val says = group.filter { it.node.elementType == RenpyElementTypes.SAY }
-                val codes = says.map { if (it === e) code.code else SayCode.parse(it.text, true)?.code.orEmpty() }
-                create(ArrayList(group), codes, code.explicitId)
-                group.clear()
+                for (p in paragraphs) {
+                    if (p.isClear) {
+                        // `{clear}` is an `nvl clear` statement, translated with the paragraph after it.
+                        group += Entry(e, null, "nvl clear")
+                        continue
+                    }
+                    group += Entry(e, p.code, p.code, p.lineOffset)
+                    create(ArrayList(group), p.explicitId)
+                    group.clear()
+                }
             }
             for (child in statements) {
                 val type = child.node.elementType
+                MONOLOGUE.find(statementLine(child))?.let { m ->
+                    delimiter = when (m.groupValues[1]) { "double" -> "\n\n"; "single" -> "\n"; else -> "" }
+                }
                 when {
                     // Translations, code, screens and the like hold no dialogue.
                     type == RenpyElementTypes.TRANSLATE || type == RenpyElementTypes.PYTHON -> flush()
@@ -83,7 +110,7 @@ object RenpyTranslationIds {
                         val header = child.text.substringBefore('\n').substringBefore('#').trimEnd()
                         // A hidden label, or one starting with `_` (an "alternate"), keeps the current label.
                         if (name != null && !Regex("""\bhide\s*:?$""").containsMatchIn(header) && !name.startsWith("_")) label = name
-                        processList(blockStatements(child))
+                        processList(blockStatements(child), delimiter)
                         flush()
                     }
                     type == RenpyElementTypes.SAY -> say(child, interact = true)
@@ -96,23 +123,25 @@ object RenpyTranslationIds {
                         val items = blockStatements(child)
                         // Only a line with a speaker is a say: a narrator line is the menu's caption, a string.
                         items.firstOrNull { it.node.elementType == RenpyElementTypes.SAY }
-                            ?.takeIf { SayCode.parse(it.text)?.who != null }
+                            ?.takeIf { SayCode.parseAll(it.text)?.firstOrNull()?.who != null }
                             ?.let { say(it, interact = false) }
-                        for (item in items) if (item.node.elementType != RenpyElementTypes.SAY) processList(blockStatements(item))
+                        for (item in items) if (item.node.elementType != RenpyElementTypes.SAY) processList(blockStatements(item), delimiter)
                         flush()
                     }
-                    isTranslatable(child) -> group += child
+                    isTranslatable(child) -> group += Entry(child, null, statementLine(child))
                     else -> {
-                        processList(blockStatements(child))
+                        processList(blockStatements(child), delimiter)
                         flush()
                     }
                 }
             }
             flush()
         }
-        processList(statements(file))
-        return result
+        processList(statements(file), "\n\n")
+        return Computed(result, lineOffsets)
     }
+
+    private val MONOLOGUE = Regex("""^rpy\s+monologue\s+(double|single|none)$""")
 
     /** `voice "..."`, `voice sustain` and `nvl clear` are translated with the say line after them. */
     private fun isTranslatable(statement: PsiElement): Boolean {
@@ -139,10 +168,26 @@ object RenpyTranslationIds {
 }
 
 /** A say statement's `Say.get_code()`, and the parts of it others need. */
-class SayCode(val code: String, val who: String?, val what: String, val explicitId: String?) {
+class SayCode(
+    val code: String,
+    val who: String?,
+    val what: String,
+    val explicitId: String?,
+    /** For a paragraph of a monologue string: its line, counted from the statement's. */
+    val lineOffset: Int = 0,
+    /** A `{clear}` paragraph: Ren'Py makes it an `nvl clear` statement. */
+    val isClear: Boolean = false,
+) {
     companion object {
-        /** Parses a say statement's text; null for anything this cannot reproduce (monologue strings). */
-        fun parse(text: String, interact: Boolean = true): SayCode? {
+        /** Parses a say statement that is one say: null for one Ren'Py splits into paragraphs. */
+        fun parse(text: String, interact: Boolean = true): SayCode? = parseAll(text, interact)?.singleOrNull()?.takeIf { !it.isClear }
+
+        /**
+         * Parses a say statement's text into the say statements Ren'Py makes of it: one, or one per
+         * paragraph of a monologue string, split at [delimiter] (`rpy monologue`: `"\n\n"` double,
+         * `"\n"` single, `""` none). Null for anything this cannot read.
+         */
+        fun parseAll(text: String, interact: Boolean = true, delimiter: String = "\n\n"): List<SayCode>? {
             val tokens = tokenize(text) ?: return null
             var i = 0
             fun peek(k: Int = 0) = tokens.getOrNull(i + k)
@@ -178,10 +223,9 @@ class SayCode(val code: String, val who: String?, val what: String, val explicit
             }
             val whatToken = peek() ?: return null
             if (whatToken.kind != Kind.STRING) return null
-            if (whatToken.triple) return null
-            val what = dialogueString(whatToken.text) ?: return null
+            val whats: List<Pair<Int, String>> =
+                if (whatToken.triple) monologue(whatToken.text, delimiter) else listOf(0 to (dialogueString(whatToken.text) ?: return null))
             i++
-            parts += encode(what)
 
             var interact = interact
             var explicitId: String? = null
@@ -199,11 +243,36 @@ class SayCode(val code: String, val who: String?, val what: String, val explicit
                     else -> i++
                 }
             }
-            if (!interact) parts += "nointeract"
-            if (explicitId != null) { parts += "id"; parts += explicitId }
-            if (arguments != null) parts += arguments
-            if (with != null) { parts += "with"; parts += with }
-            return SayCode(parts.joinToString(" "), who, what, explicitId)
+            // Ren'Py refuses an id clause on a monologue of several paragraphs.
+            if (whats.size > 1) explicitId = null
+            val suffix = ArrayList<String>()
+            if (!interact) suffix += "nointeract"
+            if (explicitId != null) { suffix += "id"; suffix += explicitId }
+            if (arguments != null) suffix += arguments
+            if (with != null) { suffix += "with"; suffix += with }
+            return whats.map { (offset, what) ->
+                if (what == "{clear}") SayCode("nvl clear", who, what, null, offset, isClear = true)
+                else SayCode((parts + encode(what) + suffix).joinToString(" "), who, what, explicitId, offset)
+            }
+        }
+
+        /** `Lexer.triple_string`: a triple-quoted literal's paragraphs, with their line offsets. */
+        fun monologue(literal: String, delimiter: String = "\n\n"): List<Pair<Int, String>> {
+            if (literal.startsWith("r")) return listOf(0 to literal.substring(4, literal.length - 3))
+            val s = literal.substring(3, literal.length - 3).replace(Regex(" *\n *"), "\n")
+            val parts = if (delimiter.isEmpty()) listOf(s) else s.split(delimiter)
+            val result = ArrayList<Pair<Int, String>>()
+            var pos = 0
+            for (part in parts) {
+                val leading = part.length - part.trimStart().length
+                val offset = s.substring(0, pos).count { it == '\n' } + part.substring(0, leading).count { it == '\n' }
+                pos += part.length + delimiter.length
+                var p = part.trim()
+                if (p.isEmpty()) continue
+                p = if (delimiter.isNotEmpty()) p.replace(Regex("[ \n]+"), " ") else p.replace(Regex(" +"), " ")
+                result += offset to dequote(p)
+            }
+            return result
         }
 
         /** `"Eileen" "Hello"`: a string is the speaker when another string follows it (after attributes). */
@@ -225,6 +294,10 @@ class SayCode(val code: String, val who: String?, val what: String, val explicit
             s = s.substring(1, s.length - 1)
             if (raw) return s
             s = s.replace(Regex("[ \n]+"), " ")
+            return dequote(s)
+        }
+
+        private fun dequote(s: String): String {
             return Regex("""\\(u([0-9a-fA-F]{1,4})|.)""").replace(s) { m ->
                 val c = m.groupValues[1]
                 when {

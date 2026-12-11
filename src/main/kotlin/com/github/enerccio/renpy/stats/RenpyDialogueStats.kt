@@ -120,7 +120,7 @@ class RenpyDialogueStats(
 
             for (file in files) {
                 val fileCount = RenpyCount()
-                dialogueIds += RenpyTranslationIds.ids(file).values
+                RenpyTranslationIds.ids(file).values.forEach { dialogueIds += it }
                 for (say in PsiTreeUtil.collectElements(file) { it.node.elementType == RenpyElementTypes.SAY }) {
                     val translate = PsiTreeUtil.findFirstParent(say) { it.node?.elementType == RenpyElementTypes.TRANSLATE }
                     val texts = texts(say) ?: continue
@@ -131,7 +131,7 @@ class RenpyDialogueStats(
                         texts.forEach { count.add(it) }
                         continue
                     }
-                    val parsedWho = SayCode.parse(say.text)?.who ?: whoOfMonologue(say)
+                    val parsedWho = SayCode.parseAll(say.text)?.firstOrNull()?.who ?: whoOfMonologue(say)
                     // A menu's line without a speaker is its caption, not dialogue.
                     if (parsedWho == null && say.parent?.parent?.node?.elementType == RenpyElementTypes.MENU) continue
                     val who = parsedWho ?: "narrator"
@@ -177,7 +177,7 @@ class RenpyDialogueStats(
 
         /** What a say statement shows: one text, or one per paragraph of a monologue string. */
         fun texts(say: PsiElement): List<String>? {
-            SayCode.parse(say.text)?.let { return listOf(it.what) }
+            SayCode.parseAll(say.text)?.let { all -> return all.filter { !it.isClear }.map { it.what } }
             val literal = Regex("""(?s)r?("""+"\"\"\"|'''"+""")(.*?)\1""").find(say.text) ?: return null
             // Monologue mode: a paragraph per run of blank lines, whitespace collapsed inside one.
             return literal.groupValues[2].split(Regex("""[ \t]*\n[ \t]*\n\s*"""))

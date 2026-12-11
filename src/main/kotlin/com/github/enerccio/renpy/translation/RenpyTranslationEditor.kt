@@ -50,10 +50,12 @@ class RenpyTranslationLineMarkerProvider : RelatedItemLineMarkerProvider() {
     override fun collectNavigationMarkers(element: PsiElement, result: MutableCollection<in RelatedItemLineMarkerInfo<*>>) {
         val project = element.project
         statementOfFirstLeaf(element, RenpyElementTypes.SAY)?.let { say ->
-            val id = RenpyTranslationIds.idOf(say) ?: return
-            val translations = RenpyTranslations.translations(project, id)
+            val ids = RenpyTranslationIds.idsOf(say)
+            if (ids.isEmpty()) return
+            val translations = ids.flatMap { RenpyTranslations.translations(project, it) }
             if (translations.isEmpty()) return
-            val languages = translations.map { it.language }.distinct().joinToString(", ")
+            val languages = translations.map { it.language }.distinct().sorted().joinToString(", ")
+            val id = ids.singleOrNull() ?: "${ids.size} paragraphs"
             result += NavigationGutterIconBuilder.create(AllIcons.Nodes.ResourceBundle)
                 .setTargets(NotNullLazyValue.lazy { translations.mapNotNull { it.element(project) } })
                 .setTooltipText("Translated into $languages ($id)")
@@ -86,9 +88,11 @@ class RenpyUntranslatedDialogueInspection : LocalInspectionTool() {
         return object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 if (element.node?.elementType != RenpyElementTypes.SAY) return
-                val id = ids[element] ?: return
-                val translated = RenpyTranslations.translations(holder.project, id).mapTo(HashSet()) { it.language }
-                val missing = languages - translated
+                val elementIds = ids[element] ?: return
+                // A monologue is translated only when each of its paragraphs is.
+                val missing = languages.filterTo(sortedSetOf()) { language ->
+                    elementIds.any { id -> RenpyTranslations.translations(holder.project, id).none { it.language == language } }
+                }
                 if (missing.isEmpty()) return
                 val fixes = missing.take(3).map { GenerateTranslationsFix(it) }.toTypedArray<LocalQuickFix>()
                 holder.registerProblem(

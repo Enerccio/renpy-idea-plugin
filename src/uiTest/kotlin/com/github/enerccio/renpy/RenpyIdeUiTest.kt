@@ -606,7 +606,9 @@ class RenpyIdeUiTest {
                 var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/script.rpy");
                 var psi = com.intellij.psi.PsiManager.getInstance(project).findFile(vf);
                 var languages = tr.languages(project);
-                var all = ids.ids(psi).values().toArray();
+                var all = [];
+                var lists = ids.ids(psi).values().toArray();
+                for (var k = 0; k < lists.length; k++) { var l = lists[k].toArray(); for (var m = 0; m < l.length; m++) all.push(l[m]); }
                 var missing = 0;
                 for (var i = 0; i < all.length; i++) {
                     var have = new java.util.HashSet();
