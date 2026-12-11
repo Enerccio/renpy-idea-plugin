@@ -78,6 +78,14 @@
         <localInspection language="RenPy" shortName="RenpyUnreachedLabel" groupName="Ren'Py"
                          displayName="Label nothing leads to" enabledByDefault="false" level="WEAK WARNING"
                          implementationClass="com.github.enerccio.renpy.flow.RenpyUnreachedLabelInspection"/>
+        <psi.referenceContributor language="Python" implementation="com.github.enerccio.renpy.resolve.RenpyPythonLabelReferenceContributor"/>
+        <referencesSearch implementation="com.github.enerccio.renpy.resolve.RenpyLabelStringSearcher"/>
+        <localInspection language="RenPy" shortName="RenpyUndefinedLabelString" groupName="Ren'Py"
+                         displayName="Undefined label in Jump() or Call()" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection"/>
+        <localInspection language="Python" shortName="RenpyUndefinedLabelStringPython" groupName="Ren'Py"
+                         displayName="Undefined label in renpy.jump() or Jump() (Python)" enabledByDefault="true" level="WARNING"
+                         implementationClass="com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyLabelIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyScreenIndex"/>
         <stubIndex implementation="com.github.enerccio.renpy.index.RenpyImageIndex"/>

@@ -276,7 +276,8 @@ class RenpyIdeUiTest {
                         var refClass = K("com.github.enerccio.renpy.psi.RenpyReferenceElement");
                         var resolver = K("com.github.enerccio.renpy.resolve.RenpyResolver").getField("INSTANCE").get(null);
                         var tools = [K("com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection").newInstance(),
-                                     K("com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection").newInstance()];
+                                     K("com.github.enerccio.renpy.inspection.RenpyDuplicateDeclarationInspection").newInstance(),
+                                     K("com.github.enerccio.renpy.resolve.RenpyUndefinedLabelStringInspection").newInstance()];
                         var im = com.intellij.codeInspection.InspectionManager.getInstance(project);
                         var problems = [], refs = 0, samples = {};
                         for (var i = 0; i < files.length; i++) {

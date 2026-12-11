@@ -43,6 +43,8 @@ object RenpyElementTypes {
     @JvmField val BLOCK = RenpyElementType("BLOCK")
     @JvmField val PYTHON_CODE = RenpyElementType("PYTHON_CODE")
     @JvmField val NAME = RenpyElementType("NAME")
+    /** The string of `Jump("x")`, `Call("x")`, ... in Ren'Py code (screen actions): a label's name. */
+    @JvmField val LABEL_STRING = RenpyElementType("LABEL_STRING")
 
     // References
     @JvmField val LABEL_REF = RenpyReferenceElementType("LABEL_REF", RenpyRefKind.LABEL)
@@ -55,6 +57,6 @@ object RenpyElementTypes {
 }
 
 object RenpyFileStubType : IStubFileElementType<PsiFileStub<RenpyFile>>("RENPY_FILE", RenpyLanguage) {
-    override fun getStubVersion(): Int = 5
+    override fun getStubVersion(): Int = 6
     override fun getExternalId(): String = "renpy.FILE"
 }

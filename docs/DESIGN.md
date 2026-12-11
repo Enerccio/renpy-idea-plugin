@@ -105,6 +105,8 @@ The SDK's `renpy/common/*.rpy` files are indexed as library sources, so builtins
 
 Rename covers labels, screens, characters, transforms and styles, including the string forms in Python calls.
 
+- **As built (labels in strings).** The first argument of `Jump`, `Call`, `Start`, `Replay`, `renpy.jump`, `renpy.call`, `renpy.call_in_new_context`, `renpy.jump_out_of_context`, `renpy.call_replay` and `ui.jumps`/`ui.callsinnewcontext`/`ui.jumpsoutofcontext` is a label reference; so is that of `renpy.has_label`, `renpy.seen_label` and `renpy.mark_label_seen`/`unseen`, which only ask about one. In Ren'Py code (screen actions) the parser wraps the string as `LABEL_STRING`; in Python (injected into Ren'Py files, or a game's `.py` modules) a reference contributor adds the reference to the string literal. A references-search executor looks for the label's name in strings, so find usages and rename reach them. Undefined labels in the calls that go somewhere are reported ("Undefined label in Jump() or Call()"). Not yet: the string forms for screens (`ShowScreen("x")`, `renpy.show_screen("x")`) and the other kinds.
+
 ### 4.5 Python
 
 - **Injection.** A `MultiHostInjector` injects Python into `PYTHON_CODE` hosts, expression hosts and relevant string arguments. All fragments in one file form one virtual Python document, so names flow from one `python:` block to the next.

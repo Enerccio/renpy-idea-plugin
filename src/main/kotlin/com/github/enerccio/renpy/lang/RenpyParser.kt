@@ -3,6 +3,7 @@ package com.github.enerccio.renpy.lang
 import com.github.enerccio.renpy.psi.RenpyElementTypes as E
 import com.github.enerccio.renpy.psi.RenpyStubTypes as S
 import com.github.enerccio.renpy.lang.RenpyTokenTypes as T
+import com.github.enerccio.renpy.resolve.RenpyLabelCalls
 import com.intellij.lang.ASTNode
 import com.intellij.lang.PsiBuilder
 import com.intellij.lang.PsiParser
@@ -57,11 +58,32 @@ class RenpyParser : PsiParser {
             T.LPAR, T.LBRACKET, T.LBRACE -> depth++
             T.RPAR, T.RBRACKET, T.RBRACE -> if (depth > 0) depth--
         }
+        // `Jump("x")`, `Call("x")`, ... outside Python code (screen actions): the string names a label.
+        val labelString = !inPython && b.tokenType == T.STRING && lastToken == T.LPAR &&
+            RenpyLabelCalls.isLabelCall(calleeBeforeParen)
+        when (b.tokenType) {
+            T.IDENTIFIER, T.KEYWORD, T.PY_KEYWORD -> callee = if (lastToken == T.DOT && callee.isNotEmpty()) "$callee.${tokenText()}" else tokenText()
+            T.DOT -> {}
+            T.LPAR -> { calleeBeforeParen = callee; callee = "" }
+            else -> callee = ""
+        }
         lastToken = b.tokenType
         lastTokenText = tokenText()
         inLine = true
-        b.advanceLexer()
+        if (labelString) {
+            val m = b.mark()
+            b.advanceLexer()
+            m.done(E.LABEL_STRING)
+        } else {
+            b.advanceLexer()
+        }
     }
+
+    /** Inside Python code, which has references of its own. */
+    private var inPython = false
+    /** The dotted name just read, and the one read before the last `(`. */
+    private var callee = ""
+    private var calleeBeforeParen = ""
 
     /** True if [offset] is the first non-blank character of a physical line that is not a continuation. */
     private fun isLineStart(offset: Int): Boolean {
@@ -154,6 +176,7 @@ class RenpyParser : PsiParser {
      */
     private fun parsePythonBody(headerIndent: Int) {
         val code = b.mark()
+        inPython = true
         var baseIndent = -1
         startLine()
         while (!b.eof()) {
@@ -166,6 +189,7 @@ class RenpyParser : PsiParser {
             }
             advance()
         }
+        inPython = false
         code.done(E.PYTHON_CODE)
     }
 
@@ -277,7 +301,9 @@ class RenpyParser : PsiParser {
         val m = b.mark()
         advance() // $
         val code = b.mark()
+        inPython = true
         consumeRestOfLine()
+        inPython = false
         code.done(E.PYTHON_CODE)
         m.done(E.PYTHON_LINE)
     }
@@ -498,7 +524,9 @@ class RenpyParser : PsiParser {
             advance()
             if (!atLineEnd()) {
                 val code = b.mark()
+                inPython = true
                 consumeRestOfLine()
+                inPython = false
                 code.done(E.PYTHON_CODE)
             }
         }
