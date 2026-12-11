@@ -1,5 +1,6 @@
 import java.util.Properties
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
 
 plugins {
     id("java")
@@ -67,8 +68,45 @@ intellijPlatform {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
             untilBuild = provider { null }
         }
+        // The change notes are this version's section of CHANGELOG.md.
+        val version = providers.gradleProperty("pluginVersion").get()
+        changeNotes = providers.fileContents(layout.projectDirectory.file("CHANGELOG.md")).asText.map { changelog ->
+            val section = changelog.substringAfter("## $version\n", "").substringBefore("\n## ").trim()
+            val items = section.split(Regex("\n(?=- )")).map { it.removePrefix("- ").replace(Regex("\\s+"), " ").trim() }
+                .filter { it.isNotEmpty() }
+                .map { it.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace(Regex("`([^`]*)`"), "<code>$1</code>") }
+            items.joinToString("", "<ul>", "</ul>") { "<li>$it</li>" }
+        }
     }
     buildSearchableOptions = false
+
+    // Signing and publishing read their secrets from the environment; nothing is set here.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+    }
+
+    // ./gradlew verifyPlugin: against the local IDE when local.properties names one, else the target release.
+    pluginVerification {
+        ides {
+            if (platformLocalPath != null) local(file(platformLocalPath)) else recommended()
+        }
+        // Internal API is reported but does not fail the build: the startup activity and the new
+        // project setup still wait for the project model with JpsProjectLoadingManager, which has
+        // no public equivalent yet (see docs/DESIGN.md, Release).
+        failureLevel = listOf(
+            VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+            VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
+            VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
+            VerifyPluginTask.FailureLevel.OVERRIDE_ONLY_API_USAGES,
+            VerifyPluginTask.FailureLevel.NON_EXTENDABLE_API_USAGES,
+            VerifyPluginTask.FailureLevel.PLUGIN_STRUCTURE_WARNINGS,
+        )
+    }
 }
 
 val robotPort = providers.gradleProperty("robotPort").orElse("8082")

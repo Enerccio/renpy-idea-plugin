@@ -60,8 +60,16 @@ object RenpyPythonSdkBridge {
     /** Whether [python] already has both extra paths (Python SDKs made by v0.1 lack the shim). Cheap. */
     private fun hasAddedPaths(python: Sdk, sdk: RenpySdk): Boolean {
         val data = python.sdkAdditionalData as? PythonSdkAdditionalData ?: return false
-        val have = data.addedPathFiles.map { Path.of(it.path) }.toSet()
+        val have = addedPathsOf(data)
         return have == setOf(sdk.home, RenpyGeneratorShim.dir) && RenpyGeneratorShim.isCurrent()
+    }
+
+    /** The paths added to [data], read from its saved form (the getter is internal to the Python plugin). */
+    private fun addedPathsOf(data: PythonSdkAdditionalData): Set<Path> {
+        val element = org.jdom.Element("data")
+        data.save(element)
+        return element.getChildren("PATHS_ADDED_BY_USER_ROOT").mapNotNull { it.getAttributeValue("PATH_ADDED_BY_USER") }
+            .map { Path.of(com.intellij.openapi.vfs.VfsUtilCore.urlToPath(it)) }.toSet()
     }
 
     /** Builds the Python SDK without registering it. Slow: runs the interpreter. Not on the EDT. */
@@ -69,9 +77,9 @@ object RenpyPythonSdkBridge {
         val python = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(sdk.python)
             ?: throw IOException("Bundled Python not found: ${sdk.python}")
         return SdkConfigurationUtil.setupSdk(
-            ProjectJdkTable.getInstance().allJdks, python, PythonSdkType.getInstance(), PythonSdkAdditionalData(),
+            ProjectJdkTable.getInstance().allJdks, python, PythonSdkType.getInstance(), false, PythonSdkAdditionalData(),
             pythonSdkName(sdk),
-        )
+        ) ?: throw IOException("Could not set up the bundled Python: ${sdk.python}")
     }
 
     /** Makes the SDK's Python the project interpreter. Must be called on the EDT. */

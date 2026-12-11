@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to the Ren'Py Support plugin. Every feature that mirrors a Ren'Py behaviour is
+tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
+
+## 0.11.0
+
+- Translation identifiers for monologue (triple-quoted) dialogue: one per paragraph, in every
+  `rpy monologue` mode, as Ren'Py's `translate` writes them.
+- Image names in `renpy.show("x")`, `renpy.hide("x")`, `renpy.showing("x")` and similar calls:
+  navigation, completion, find usages, and a weak warning for `renpy.show` of an image that does not exist.
+- Ren'Py's lint no longer repeats an undefined image or name the plugin already marks on that line.
+- Spell checking only of what the player reads: dialogue, menu choices and captions, and comments.
+- Backspace in a line's indentation goes back to the enclosing block's indentation.
+- Code | Normalize Ren'Py Indentation: four spaces a block, without changing how Ren'Py reads the script.
+
+## 0.10.0
+
+- String translations: menu choices and `_()` strings linked to their `translate <language> strings:`
+  blocks both ways; strings a language is missing and translations no script uses are reported.
+
+## 0.9.0
+
+- Inspections that follow Ren'Py's own rules: unreachable statements, malformed or unclosed text
+  tags, `define`d names changed while the game runs, tabs, indentation at the start of a file.
+- Ren'Py's lint runs in the background after saving; its messages show in the editor.
+- Screen names in `Show("x")`, `renpy.show_screen("x")` and similar calls.
+- Debugger: the game's variables and persistent data as Ren'Py's own viewers list them.
+- Label names in `Jump("x")`, `renpy.jump("x")` and similar calls.
+
+## 0.8.0
+
+- Dialogue statistics by speaker, label, file and translation, counted as Ren'Py's lint counts them.
+
+## 0.7.0
+
+- Story graph: a "Ren'Py Story" tool window of labels and how jumps, calls, menu choices,
+  fall-throughs and screen actions connect them.
+
+## 0.6.0
+
+- Translations: dialogue and its `translate` blocks linked both ways, with Ren'Py's identifiers;
+  untranslated dialogue and unused translations reported; generation with the SDK's `translate`.
+
+## 0.5.0
+
+- Completion for statements, screen language, ATL, styles, image attributes, text tags and
+  `[variables]`, with the vocabulary read from the project's own Ren'Py SDK.
+
+## 0.4.0
+
+- New Project wizard using the SDK's own game template; Ren'Py Debug Server for games started
+  elsewhere; Distribute run configuration.
+
+## 0.3.0
+
+- Python code insight in `python:` blocks, `$` lines and `define`/`default` values; debugging with
+  Python and Ren'Py statement breakpoints.
+
+## 0.2.0
+
+- Parser, indices, go to declaration, find usages, rename, structure view, folding and the first inspections.
+
+## 0.1.0
+
+- Ren'Py SDK management, the SDK's Python as interpreter, Run/Lint/Compile/Warp Here run
+  configurations, clickable tracebacks, highlighting of `.rpy` and `.rpym` files.

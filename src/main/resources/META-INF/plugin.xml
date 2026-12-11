@@ -12,8 +12,11 @@
       <li>Syntax highlighting for .rpy and .rpym files, with names colored by kind</li>
       <li>Go to declaration, find usages, rename and completion for labels, screens, images
           (including those from game/images), characters, transforms, transitions and styles,
-          and the engine's built-ins from the SDK's renpy/common</li>
-      <li>Structure view, folding and auto-indent after a colon</li>
+          and the engine's built-ins from the SDK's renpy/common; also for the names in strings
+          such as Jump("start"), Show("inventory") and renpy.show("eileen happy")</li>
+      <li>Structure view, folding, Enter and Backspace that follow the blocks, and Normalize Ren'Py
+          Indentation (four spaces a block, without changing how Ren'Py reads the script)</li>
+      <li>Spell checking of dialogue, menu choices and comments only</li>
       <li>Inspections for undefined labels, screens and names, and for labels, defaults and
           defines declared twice</li>
       <li>Inspections that follow Ren'Py's own rules: unreachable statements, malformed or unclosed

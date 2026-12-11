@@ -53,7 +53,8 @@ class RenpyDeclarationStub(
 class RenpyDeclarationElementType(debugName: String, val kind: RenpyDeclKind) :
     IStubElementType<RenpyDeclarationStub, RenpyDeclaration>(debugName, RenpyLanguage) {
 
-    override fun getExternalId(): String = "renpy.$debugName"
+    // toString() is the debug name (its getter is internal).
+    override fun getExternalId(): String = "renpy.$this"
     override fun createPsi(stub: RenpyDeclarationStub): RenpyDeclaration = RenpyDeclaration(stub, this)
 
     override fun createStub(psi: RenpyDeclaration, parentStub: StubElement<out PsiElement>?): RenpyDeclarationStub =

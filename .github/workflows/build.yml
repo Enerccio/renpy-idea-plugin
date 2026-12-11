@@ -1,0 +1,61 @@
+# Builds the plugin, runs the unit tests against a real Ren'Py SDK and runs the plugin verifier.
+# Publishing is manual: ./gradlew publishPlugin with CERTIFICATE_CHAIN, PRIVATE_KEY,
+# PRIVATE_KEY_PASSWORD and PUBLISH_TOKEN set (see docs/DESIGN.md, Release).
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      RENPY_VERSION: 8.6.2
+      # Ren'Py's lint and translate commands need no window or sound on a build machine.
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The SDK integration tests compare the plugin with Ren'Py itself.
+      - name: Cache the Ren'Py SDK
+        id: renpy-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/renpy-sdk
+          key: renpy-sdk-${{ env.RENPY_VERSION }}
+
+      - name: Download the Ren'Py SDK
+        if: steps.renpy-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/renpy-sdk
+          curl -fsSL -o /tmp/renpy.tar.bz2 "https://www.renpy.org/dl/${RENPY_VERSION}/renpy-${RENPY_VERSION}-sdk.tar.bz2"
+          tar -xjf /tmp/renpy.tar.bz2 -C ~/renpy-sdk
+
+      - name: Build and test
+        run: RENPY_SDK_HOME=~/renpy-sdk/renpy-${RENPY_VERSION}-sdk ./gradlew buildPlugin test --console=plain
+
+      - name: Verify the plugin
+        run: ./gradlew verifyPlugin --console=plain
+
+      - name: Test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: build/test-results/test
+
+      - name: Plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: build/distributions/*.zip

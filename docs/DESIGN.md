@@ -383,3 +383,10 @@ These checks used the macOS SDK from `renpy-8.6.2-sdk.zip` and a three-file test
 Still open:
 1. Step over a statement (break on the next node) and a "game frames only" filter.
 2. Windows and Linux: same layout expected, not run.
+
+## 10. Release
+
+- **Version and change notes.** `pluginVersion` in `gradle.properties`; `CHANGELOG.md` has a section per version, and the build turns the current version's section into the plugin's change notes.
+- **Verifier.** `./gradlew verifyPlugin` checks the plugin against the local PyCharm named in `local.properties` (or the recommended releases without one). As of 0.11.0 it is compatible with PyCharm 2026.1.2; the one internal API left is `JpsProjectLoadingManager.jpsProjectLoaded`, which the startup activity and the new-project setup use to wait until the project model has loaded (changes made earlier are lost when a cached model is replaced). The verifier reports it without failing the build. `SdkConfigurationUtil.setupSdk` (now its public overload), `PythonSdkAdditionalData.getAddedPathFiles` (now read from the data's saved form) and `IElementType.getDebugName` (now `toString()`) were replaced.
+- **Signing and publishing.** `signPlugin` and `publishPlugin` read `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, `PRIVATE_KEY_PASSWORD` and `PUBLISH_TOKEN` from the environment; nothing secret is in the repository.
+- **CI.** `.github/workflows/build.yml` builds, runs the unit tests with a downloaded Ren'Py SDK and runs the verifier. The UI tests need a desktop session and stay local. Not yet run: the repository has no remote, and the SDK tests have only run on macOS.
