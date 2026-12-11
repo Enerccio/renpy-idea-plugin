@@ -375,6 +375,14 @@ class RenpyIdeUiTest {
         )
         val first = waitForStop("Python breakpoint in gui.rpy")
         assertEquals("gui.rpy:$GUI_INIT_LINE", first)
+        // At a Python breakpoint the views are one watch away.
+        val watch = js(
+            """
+            var p = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().getDebugProcess();
+            String(p.evaluate("type(renpy_ide_debug.variables()).__name__ + ',' + type(renpy_ide_debug.persistent()).__name__", false, false).getValue());
+            """.trimIndent(),
+        )
+        assertEquals("dict,dict", watch)
         js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
 
         val second = waitForStop("statement breakpoint in script.rpy")
@@ -390,6 +398,19 @@ class RenpyIdeUiTest {
         assertTrue(statement, statement.startsWith("say game/script.rpy:$WARP_LINE"))
         // `book` is a `default` of the game: the store is the frame's globals.
         assertTrue(statement, statement.endsWith("| False"))
+
+        // The Variable Viewer's list: what the game has set since it started (`default`s, not
+        // `define`s), the bubble store included; Ren'Py's own names left out.
+        val views = js(
+            """
+            var p = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().getDebugProcess();
+            String(p.evaluate("repr([k for k in renpy_variables if '.' not in k]) + ' | ' + repr(renpy_variables['book']) + ' | ' + " +
+                "repr(sorted(set(k.split('.')[0] for k in renpy_variables if '.' in k))) + ' | ' + repr('Character' in renpy_variables or 'renpy' in renpy_variables) + ' | ' + " +
+                "type(renpy_persistent).__name__", false, false).getValue());
+            """.trimIndent(),
+        )
+        println("variables at statement stop: $views")
+        assertEquals("['book', 'quick_menu'] | False | ['bubble'] | False | dict", views)
 
         js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stop(); "ok";""", edt = true)
         waitFor("game process gone", 30_000) { gameProcesses().isEmpty().takeIf { it } }

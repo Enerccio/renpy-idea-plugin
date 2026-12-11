@@ -103,6 +103,47 @@ def _label(name, abnormal):
     _state["label"] = name
 
 
+class _Deleted(object):
+    """A variable the game set and then deleted, as the Variable Viewer marks it."""
+
+    def __repr__(self):
+        return "<deleted>"
+
+
+DELETED = _Deleted()
+
+
+def variables():
+    """The game's variables as Ren'Py's Variable Viewer (Shift+D) lists them, with live values.
+
+    Only names the game has set (``default``, ``define``, ``$ x = ...``) in the store and in named
+    stores (``achievements.unlocked``); Ren'Py's own ``_`` names and ``store._*`` stores are left out.
+    """
+    import renpy
+    entries = {}
+    for store_name, store in renpy.python.store_dicts.items():
+        if store_name.startswith("store._"):
+            continue
+        for name in store.ever_been_changed:
+            if name.startswith("__00") or (name.startswith("_") and not name.startswith("__")):
+                continue
+            if name == "nvl_list":
+                continue
+            entries[(store_name + "." + name)[6:]] = store[name] if name in store else DELETED
+    return dict(sorted(entries.items()))
+
+
+def persistent():
+    """The game's persistent data as Ren'Py's Persistent Viewer lists it, with live values."""
+    import renpy
+    entries = {}
+    for name, value in vars(renpy.game.persistent).items():
+        if name.startswith("__00") or (name.startswith("_") and not name.startswith("__")):
+            continue
+        entries[name] = value
+    return dict(sorted(entries.items()))
+
+
 def _game_state():
     """What the debugger shows next to the store at a statement stop. Never fails."""
     import renpy
@@ -117,6 +158,11 @@ def _game_state():
         }
     except Exception:
         pass
+    for key, view in (("renpy_variables", variables), ("renpy_persistent", persistent)):
+        try:
+            state[key] = view()
+        except Exception:
+            pass
     return state
 
 
@@ -127,7 +173,11 @@ def _suspend_at(path, line, description):
     store = sys.modules.get("store")
     scope = {"__renpy_ide_suspend__": pydevd.settrace, "renpy_statement": description}
     scope.update(_game_state())
-    exec(code, vars(store) if store is not None else {}, scope)
+    try:
+        exec(code, vars(store) if store is not None else {}, scope)
+    except Exception as e:
+        # The IDE went away (stopped, quit) while the game waited here: the game goes on.
+        sys.stderr.write("renpy_ide_debug: could not stop at %s: %r\n" % (description, e))
 
 
 def _is_launcher(basedir):
@@ -151,5 +201,9 @@ def attach(cfg):
     # Blocks until the IDE has sent its breakpoints and said "run", so none is missed.
     pydevd_pycharm.settrace(cfg["host"], port=int(cfg["port"]), suspend=bool(cfg.get("suspend")),
                             stdout_to_server=False, stderr_to_server=False)
+    # So a watch can show the same views at a Python breakpoint, whatever frame it stops in:
+    # renpy_ide_debug.variables() and renpy_ide_debug.persistent().
+    import builtins
+    builtins.renpy_ide_debug = sys.modules[__name__]
     renpy.config.statement_callbacks.append(_statement)
     renpy.config.label_callbacks.append(_label)
