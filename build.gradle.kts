@@ -53,6 +53,8 @@ dependencies {
             )
         }
         bundledPlugin("PythonCore")
+        // Spelling (Grazie) runs the plugin's spellchecking strategy; tests use its inspection.
+        bundledPlugin("tanvd.grazi")
         testFramework(TestFrameworkType.Platform)
     }
 }

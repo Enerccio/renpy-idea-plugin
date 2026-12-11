@@ -76,6 +76,7 @@
                          implementationClass="com.github.enerccio.renpy.translation.RenpyStaleTranslationInspection"/>
         <codeInsight.lineMarkerProvider language="RenPy" implementationClass="com.github.enerccio.renpy.translation.RenpyTranslationLineMarkerProvider"/>
         <fileBasedIndex implementation="com.github.enerccio.renpy.translation.RenpyStringIndex"/>
+        <spellchecker.support language="RenPy" implementationClass="com.github.enerccio.renpy.editor.RenpySpellcheckingStrategy"/>
         <codeInsight.lineMarkerProvider language="RenPy" implementationClass="com.github.enerccio.renpy.translation.RenpyStringTranslationLineMarkerProvider"/>
         <localInspection language="RenPy" shortName="RenpyUntranslatedString" groupName="Ren'Py"
                          displayName="Menu choice or _() string not translated" enabledByDefault="true" level="WEAK WARNING"
