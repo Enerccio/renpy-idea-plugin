@@ -213,6 +213,8 @@ class RenpyIdeUiTest {
 
     @Test
     fun t3_runAndStopTheGame() {
+        // Only a crash of this run counts: a report an earlier run left is removed first.
+        Files.deleteIfExists(projectDir!!.resolve("traceback.txt"))
         js(
             """
             var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
@@ -240,6 +242,7 @@ class RenpyIdeUiTest {
 
     @Test
     fun t4_warpHere() {
+        Files.deleteIfExists(projectDir!!.resolve("traceback.txt"))
         val result = js(
             """
             var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game/script.rpy");

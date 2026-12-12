@@ -110,6 +110,10 @@ intellijPlatform {
 
 val robotPort = providers.gradleProperty("robotPort").orElse("8082")
 
+// On macOS the UI tests' IDE and the games it starts run as background apps, so they do not take
+// the screen's focus from whatever is being worked on (-PuiBackground=false turns this off).
+val uiBackground = providers.gradleProperty("uiBackground").orNull?.toBoolean() ?: true
+
 intellijPlatformTesting {
     runIde {
         // ./gradlew runIdeForUiTests -PopenProject=/path/to/game
@@ -126,8 +130,9 @@ intellijPlatformTesting {
                         "-Dide.experimental.ui.onboarding=false",
                         "-Didea.trust.all.projects=true",
                         "-Dide.show.tips.on.startup.default.value=false",
-                    )
+                    ) + if (uiBackground) listOf("-Dapple.awt.UIElement=true") else emptyList()
                 }
+                if (uiBackground) environment("SDL_MAC_BACKGROUND_APP", "1")
                 providers.gradleProperty("openProject").orNull?.let { args(it) }
             }
             plugins {
@@ -153,6 +158,7 @@ tasks {
         systemProperty("robot.url", "http://127.0.0.1:${robotPort.get()}")
         providers.gradleProperty("openProject").orNull?.let { systemProperty("ui.project", it) }
         providers.gradleProperty("renpySdkHome").orNull?.let { systemProperty("ui.sdkHome", it) }
+        if (uiBackground) environment("SDL_MAC_BACKGROUND_APP", "1") // games a test starts itself
         outputs.upToDateWhen { false }
         testLogging { events("passed", "failed", "skipped"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     }

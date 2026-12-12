@@ -376,6 +376,7 @@ v0.1 puts the SDK and run work first. It is what you envisioned, it is independe
 - Lexer and parser: `ParsingTestCase` golden files. The SDK's `renpy/common/*.rpy`, *The Question* and *Tutorial* must all parse with zero error elements.
 - Resolve, completion, inspections: `BasePlatformTestCase` with small multi-file projects.
 - SDK: the version-index parser is tested against a saved copy of `/dl/`. The downloader is tested against a local HTTP fixture. One manual or nightly end-to-end test downloads 8.6.2, launches `lint` and checks the exit code.
+- UI tests (`./gradlew runIdeForUiTests` + `uiTest`) drive a real sandbox IDE through the Robot Server plugin. On macOS the IDE runs with `-Dapple.awt.UIElement=true` and the games it starts with `SDL_MAC_BACKGROUND_APP=1`, so neither takes the focus from the desktop (checked by recording the frontmost app every second through a whole round); `-PuiBackground=false` turns that off.
 - Debug: an integration test launches a tiny game with the hook on `RENPY_SEARCHPATH` and a statement breakpoint, asserts that it suspends, and checks that the project directory is unchanged afterwards.
 
 ## 9. Checked against Ren'Py 8.6.2 (2026-12-10)
