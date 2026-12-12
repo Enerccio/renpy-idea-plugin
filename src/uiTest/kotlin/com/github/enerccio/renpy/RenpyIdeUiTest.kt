@@ -497,8 +497,15 @@ class RenpyIdeUiTest {
 
         // Started outside the IDE, from another working directory.
         val gameLog = Files.createTempFile("attach-game", ".log")
-        val platform = if (System.getProperty("os.name").startsWith("Mac")) "py3-mac-universal" else "py3-linux-x86_64"
-        val launcher = sdkHome!!.resolve("lib").resolve(platform).resolve("renpy")
+        val os = System.getProperty("os.name")
+        val arm = System.getProperty("os.arch").let { it == "aarch64" || it == "arm64" }
+        val platform = when {
+            os.startsWith("Mac") -> "py3-mac-universal"
+            os.startsWith("Windows") -> "py3-windows-x86_64"
+            arm -> "py3-linux-aarch64"
+            else -> "py3-linux-x86_64"
+        }
+        val launcher = sdkHome!!.resolve("lib").resolve(platform).resolve(if (os.startsWith("Windows")) "renpy.exe" else "renpy")
         val game = ProcessBuilder(launcher.toString(), projectDir.toString(), "run", "--warp", "game/script.rpy:$WARP_LINE")
             .directory(Files.createTempDirectory("elsewhere").toFile())
             .redirectErrorStream(true)

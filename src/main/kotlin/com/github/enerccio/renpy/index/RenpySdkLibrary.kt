@@ -3,6 +3,8 @@ package com.github.enerccio.renpy.index
 import com.github.enerccio.renpy.RenpyIcons
 import com.github.enerccio.renpy.project.RenpyProjectSettings
 import com.intellij.navigation.ItemPresentation
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.AdditionalLibraryRootsListener
@@ -10,6 +12,7 @@ import com.intellij.openapi.roots.AdditionalLibraryRootsProvider
 import com.intellij.openapi.roots.SyntheticLibrary
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.util.concurrency.AppExecutorUtil
 import javax.swing.Icon
 
 /**
@@ -24,15 +27,22 @@ object RenpySdkCommon {
         return LocalFileSystem.getInstance().findFileByNioFile(sdk.home.resolve("renpy").resolve("common"))
     }
 
-    /** Call on the EDT after the project's SDK changes so the library is re-indexed. */
+    /**
+     * Call after the project's SDK changes so the library is re-indexed. The new SDK's directory
+     * may not be in the VFS yet, so it is looked up off the EDT; the change is fired on the EDT.
+     */
     fun fireChanged(project: Project, oldDir: VirtualFile?) {
-        val newDir = dir(project)
-        if (oldDir == newDir) return
-        WriteAction.run<RuntimeException> {
-            AdditionalLibraryRootsListener.fireAdditionalLibraryChanged(
-                project, LIBRARY_NAME, listOfNotNull(oldDir), listOfNotNull(newDir), LIBRARY_NAME,
-            )
-        }
+        ReadAction.nonBlocking<VirtualFile?> { dir(project) }
+            .expireWith(project)
+            .finishOnUiThread(ModalityState.nonModal()) { newDir ->
+                if (oldDir == newDir) return@finishOnUiThread
+                WriteAction.run<RuntimeException> {
+                    AdditionalLibraryRootsListener.fireAdditionalLibraryChanged(
+                        project, LIBRARY_NAME, listOfNotNull(oldDir), listOfNotNull(newDir), LIBRARY_NAME,
+                    )
+                }
+            }
+            .submit(AppExecutorUtil.getAppExecutorService())
     }
 
     const val LIBRARY_NAME = "Ren'Py SDK"
