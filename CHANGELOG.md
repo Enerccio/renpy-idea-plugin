@@ -15,6 +15,12 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   Changing, adding (from the properties Ren'Py accepts for that statement) and removing a property
   edits that line of the script, one undo step each. Saving the screen's file, styles included,
   no longer reloads the game.
+- Screen designer, third part: a palette of widgets (text, buttons, images, bars, boxes, frames,
+  viewports…) to drag into the preview or double-click into the selected statement. A drop
+  between two buttons of a vbox writes the new statement between theirs; in a free container it
+  goes at the drop point. Drag the selected widget to move it: its own position (pos, align,
+  offset) changes when it is a plain number, else an offset is added. Drag its corner handle to
+  resize it. Each change is one undo step.
 
 ## 0.12.0
 

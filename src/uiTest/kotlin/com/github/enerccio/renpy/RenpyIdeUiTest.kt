@@ -1003,6 +1003,8 @@ class RenpyIdeUiTest {
                     "images=" + im.size() + " " + names.join(",") + " | audio=" + sounds.join(",");
                 }
                 """.trimIndent(),
+                // The tool window makes its content when first asked, on the EDT.
+                edt = true,
             ).takeIf { it.contains("bg meadow") && it.contains("audio=") }
         }
         println("assets: $report")
@@ -1245,6 +1247,126 @@ class RenpyIdeUiTest {
                 "ok";
                 """.trimIndent(),
             )
+            assertEquals(original, Files.readString(screens))
+        }
+    }
+
+    /**
+     * The designer's layout editing: dragging the selected widget writes an offset, dropping a
+     * palette widget between two buttons of a vbox puts its statement between theirs, double-click
+     * adds after the selected statement, and the corner handle writes a size.
+     */
+    @Test
+    fun tuc_screenDesignerDragDropAndResize() {
+        val screens = projectDir!!.resolve("game/screens.rpy")
+        val original = Files.readString(screens)
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed != null ? ed.getPreviewEditor() : null;
+            var st = d != null ? d.getStructure() : null;
+            var doc = ed != null ? ed.getEditor().getDocument() : null;
+            function lineText(n) { return String(doc.getText(new com.intellij.openapi.util.TextRange(doc.getLineStartOffset(n), doc.getLineEndOffset(n)))); }
+            function find(start, from) { for (var i = from || 0; i < doc.getLineCount(); i++) if (lineText(i).trim().indexOf(start) == 0) return i; return -1; }
+            function caret(n) { ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(n, 0)); }
+            function mouse(id, x, y) {
+                var c = d.getCanvasComponent();
+                var buttons = id == java.awt.event.MouseEvent.MOUSE_RELEASED ? 0 : java.awt.event.InputEvent.BUTTON1_DOWN_MASK;
+                c.dispatchEvent(new java.awt.event.MouseEvent(c, id, java.lang.System.currentTimeMillis(), buttons, x, y, 1, false, java.awt.event.MouseEvent.BUTTON1));
+            }
+            function drag(x, y, dx, dy) {
+                mouse(java.awt.event.MouseEvent.MOUSE_PRESSED, x, y);
+                mouse(java.awt.event.MouseEvent.MOUSE_DRAGGED, x + dx / 2, y + dy / 2);
+                mouse(java.awt.event.MouseEvent.MOUSE_DRAGGED, x + dx, y + dy);
+                mouse(java.awt.event.MouseEvent.MOUSE_RELEASED, x + dx, y + dy);
+            }
+            // Actions run as the IDE runs events: a script's own call on the EDT may not write.
+            function act(f) { app.invokeAndWait(new java.lang.Runnable({ run: f })); }
+            function selectedAt(start) { var s = st.getSelected(); var b = d.selectedBoxes(); return s != null && b.size() > 0 && lineText(s.getLine() - 1).trim().indexOf(start) == 0; }
+        """.trimIndent()
+        fun run(code: String, edt: Boolean = true): String = js("$designer\n$code", edt = edt)
+        fun selectAndWait(start: String) {
+            run("caret(find('$start')); 'ok';")
+            waitFor("$start selected", 60_000) { run("selectedAt('$start') ? 'ok' : '';").takeIf { it == "ok" } }
+        }
+        try {
+            run(
+                """
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.openFile(com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${screens.js()}"), true);
+                ed = fem.getSelectedEditor(vf); doc = ed.getEditor().getDocument();
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                caret(find('screen main_menu'));
+                'ok';
+                """.trimIndent(),
+            )
+            waitFor("main_menu rendered", 180_000) {
+                run("(d.getLastResult() != null && String(d.getLastScreen()) == 'main_menu' && st.getTree().getRowCount() > 5) ? 'ok' : '';").takeIf { it == "ok" }
+            }
+
+            // Drag the title's vbox (it has no position of its own): an offset, on a line of its block.
+            val title = run("String(find('text \"[config.name!t]\"'));").toInt()
+            run("caret($title - 1); 'ok';")
+            waitFor("title vbox selected", 60_000) { run("(st.getSelected() != null && st.getSelected().getLine() == $title && d.selectedBoxes().size() > 0) ? 'ok' : '';").takeIf { it == "ok" } }
+            run("act(function () { var p = d.pointOf(d.selectedBoxes().get(0)); drag(p.x, p.y, 40, 20); }); 'ok';", edt = false)
+            val offset = run("lineText($title);").trim()
+            assertTrue(offset, offset.matches(Regex("xoffset [1-9][0-9]* yoffset [1-9][0-9]*")))
+            waitFor("the offset rendered", 60_000) { run("String(st.getSelected())").takeIf { it.contains("name=xoffset") } }
+
+            // Drop a text button between Load and Preferences (navigation's vbox, through `use`).
+            run(
+                """
+                act(function () {
+                var bx = d.getLastResult().getBoxes(); var load = find('textbutton _("Load")') + 1; var prefs = find('textbutton _("Preferences")') + 1; var a = null, b = null;
+                for (var i = 0; i < bx.size(); i++) { if (bx.get(i).getLine() == load) a = bx.get(i); if (bx.get(i).getLine() == prefs) b = bx.get(i); }
+                d.dropWidget("Text button", a.getX() + 5, (a.getY() + a.getHeight() + b.getY()) / 2);
+                });
+                'ok';
+                """.trimIndent(),
+                edt = false,
+            )
+            assertEquals("textbutton \"Button\" action NullAction()", run("lineText(find('textbutton _(\"Preferences\")') - 1).trim();"))
+            waitFor("the button in the tree", 60_000) {
+                run("var found = false; var r = st.getTree().getRowCount(); for (var i = 0; i < r; i++) if (String(st.getTree().getPathForRow(i).getLastPathComponent().getUserObject().getLabel()) == 'textbutton \"Button\"') found = true; found ? 'ok' : '';")
+                    .takeIf { it == "ok" }
+            }
+
+            // Double-click adds after the selected statement: a text after the title.
+            selectAndWait("text \"[config.name!t]\"")
+            run("act(function () { d.addWidget('Text'); }); 'ok';", edt = false)
+            assertEquals("text \"Text\"", run("lineText(find('text _(\"Ren\\'Py') - 1).trim();"))
+
+            // The title's corner handle, dragged: its size, in its block.
+            waitFor("the text rendered", 60_000) { run("selectedAt('text \"[config.name!t]\"') && d.getLastResult().getBoxes().size() > 0 && find('text \"Text\"') > 0 ? 'ok' : '';").takeIf { it == "ok" } }
+            Thread.sleep(1500)
+            run(
+                """
+                act(function () {
+                var b = d.selectedBoxes().get(0); var c = d.getCanvasComponent(); var r = d.getLastResult();
+                var sc = Math.min((c.getWidth() - 16) / r.getWidth(), (c.getHeight() - 16) / r.getHeight());
+                var p = d.pointOf(b);
+                drag(Math.round(p.x + b.getWidth() * sc / 2), Math.round(p.y + b.getHeight() * sc / 2), 20, 10);
+                });
+                'ok';
+                """.trimIndent(),
+                edt = false,
+            )
+            val size = run("lineText(find('text \"[config.name!t]\"') + 1);").trim()
+            assertTrue(size, size.matches(Regex("xsize [0-9]+ ysize [0-9]+")))
+        } finally {
+            run(
+                """
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
+                    var fdm = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance();
+                    fdm.reloadFromDisk(fdm.getDocument(vf));
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                } }));
+                "ok";
+                """.trimIndent(),
+                edt = false,
+            )
+            if (Files.readString(screens) != original) Files.writeString(screens, original)
             assertEquals(original, Files.readString(screens))
         }
     }

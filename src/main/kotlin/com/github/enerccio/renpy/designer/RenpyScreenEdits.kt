@@ -44,14 +44,20 @@ object RenpyScreenEdits {
      * Adds `name value` to the statement on [line]: on a line of its own at the start of its block
      * when the statement has one (`vbox:`), else at the end of the statement's line.
      */
-    fun addProperty(text: CharSequence, line: Int, name: String, value: String): Edit? {
-        if (name.isBlank() || value.isBlank() || value.contains('\n') || !name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) return null
+    fun addProperty(text: CharSequence, line: Int, name: String, value: String): Edit? = addProperties(text, line, listOf(name to value))
+
+    /** [addProperty] for several properties at once, written together (`xoffset 4 yoffset -2`). */
+    fun addProperties(text: CharSequence, line: Int, properties: List<Pair<String, String>>): Edit? {
+        if (properties.isEmpty()) return null
+        for ((name, value) in properties) {
+            if (name.isBlank() || value.isBlank() || value.contains('\n') || !name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) return null
+        }
         val (lineStart, lineEnd) = lineRange(text, line) ?: return null
         val codeEnd = codeEnd(text, lineStart, lineEnd)
         var end = codeEnd
         while (end > lineStart && text[end - 1].isWhitespace()) end--
         val code = text.subSequence(lineStart, end).toString()
-        val property = "$name ${value.trim()}"
+        val property = properties.joinToString(" ") { (name, value) -> "$name ${value.trim()}" }
         if (!code.endsWith(":")) return Edit(end, end, " $property")
         val indent = indentOf(code)
         val inner = blockIndent(text, line, indent) ?: (indent + "    ")
@@ -162,5 +168,72 @@ object RenpyScreenEdits {
             }
             line++
         }
+    }
+
+    /**
+     * Inserts [snippet] (lines indented as one statement, relative to it) as a child of the
+     * statement on [container]: before the child on [before] when given, else after the container's
+     * last line. A container written without a block (`vbox xalign 0.5`) gets a `:` first.
+     */
+    fun insertChild(text: CharSequence, container: Int, before: Int?, snippet: List<String>): List<Edit>? {
+        if (snippet.isEmpty()) return null
+        val (headerStart, headerEnd) = lineRange(text, container) ?: return null
+        val headerCode = text.subSequence(headerStart, codeEnd(text, headerStart, headerEnd)).toString().trimEnd()
+        val headerIndent = indentOf(headerCode)
+        fun block(indent: String) = snippet.joinToString("") { line -> if (line.isBlank()) "\n" else indent + line + "\n" }
+
+        // `has vbox`: what follows it in its parent's block is the box's.
+        val has = headerCode.trimStart().startsWith("has ")
+        if (before != null) {
+            val (s, e) = lineRange(text, before) ?: return null
+            val indent = indentOf(text.subSequence(s, e).toString())
+            if (if (has) indent != headerIndent else indent.length <= headerIndent.length) return null
+            return listOf(Edit(s, s, block(indent)))
+        }
+        if (has) {
+            val last = lastBlockLine(text, container, headerIndent.dropLast(1)) ?: container
+            val (_, lastEnd) = lineRange(text, last)!!
+            val insertAt = if (lastEnd < text.length) lastEnd + 1 else lastEnd
+            return listOf(Edit(insertAt, insertAt, (if (lastEnd < text.length) "" else "\n") + block(headerIndent)))
+        }
+        val last = lastBlockLine(text, container, headerIndent)
+        if (last == null) {
+            val indent = headerIndent + "    "
+            val insertAt = if (headerEnd < text.length) headerEnd + 1 else headerEnd
+            val prefix = if (headerEnd < text.length) "" else "\n"
+            val edits = mutableListOf(Edit(insertAt, insertAt, prefix + block(indent)))
+            if (!headerCode.endsWith(":")) {
+                val colonAt = headerStart + headerCode.length
+                edits += Edit(colonAt, colonAt, ":")
+            }
+            return edits.sortedByDescending { it.start }
+        }
+        val indent = blockIndent(text, container, headerIndent) ?: return null
+        val (_, lastEnd) = lineRange(text, last)!!
+        val insertAt = if (lastEnd < text.length) lastEnd + 1 else lastEnd
+        val prefix = if (lastEnd < text.length) "" else "\n"
+        return listOf(Edit(insertAt, insertAt, prefix + block(indent)))
+    }
+
+    /** The last non-blank line of the block under [header] (null if it has none). */
+    private fun lastBlockLine(text: CharSequence, header: Int, headerIndent: String): Int? {
+        var line = header + 1
+        var last: Int? = null
+        while (true) {
+            val (s, e) = lineRange(text, line) ?: return last
+            val code = text.subSequence(s, e).toString()
+            if (code.isNotBlank()) {
+                if (indentOf(code).length <= headerIndent.length && !code.trimStart().startsWith("#")) return last
+                if (!code.trimStart().startsWith("#")) last = line
+            }
+            line++
+        }
+    }
+
+    /** Applies [edits] (any order, not overlapping) to [text]. */
+    fun applyAll(text: String, edits: List<Edit>): String {
+        var rv = text
+        for (e in edits.sortedByDescending { it.start }) rv = rv.substring(0, e.start) + e.text + rv.substring(e.end)
+        return rv
     }
 }

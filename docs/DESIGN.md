@@ -285,6 +285,37 @@ statement's properties as a table (`RenpyScreenStructure`).
 - Tested: `RenpyScreenEditsTest`, the tree and property list in `RenpyScreenPreviewTest`, and the UI
   test `tub_screenDesignerTreeEditsProperties` (select in the tree, add, change, remove).
 
+### 4.15 Screen designer, phase 3: palette, drag and resize (v0.13)
+
+- **Palette** (`RenpyScreenPalette`): text, text button, image (a grey `Solid`), input, bar,
+  space, frame, vbox, hbox, fixed, viewport, each a statement template. Dragging one onto the
+  preview inserts it; double-clicking adds it to the selected statement when that holds others
+  (vbox, hbox, fixed, frame, window, viewport, the screen, an if or for block), else right after it.
+- **Where a drop goes** (`RenpyScreenLayout.drop`): into the innermost container drawn under the
+  point. In a vbox or hbox it goes before the first child whose middle is past the point, so the
+  order on screen is the order in the script. In another container it goes last, with
+  `pos (x, y)` at the point. `if`/`for` children are found through the widgets they draw; an
+  `elif`/`else` line is never a place to insert before. Grids and `side` are not drop targets,
+  because their number of children is fixed.
+- **Inserting** (`RenpyScreenEdits.insertChild`): the template, at the indentation of the
+  container's block, before the given child or after the block's last line (blank lines and
+  comments after it stay where they are). A container written without a block gets its `:` before
+  any comment. `has vbox` takes the rest of its parent's block at its own indentation.
+- **Moving** (`RenpyScreenLayout.move`): dragging a widget of the selected statement changes, for
+  each axis, the first of `xpos`/`pos`, `xalign`/`align`, `xcenter`, `xoffset`/`offset` whose
+  value is a plain number. An int moves by pixels; a float stays a fraction of the parent; an
+  align moves by the room the widget has in its parent. Otherwise an `xoffset`/`yoffset` is added,
+  which works whatever positions the widget (its style, an expression). Along the axis a vbox or
+  hbox lays out, only an offset is changed or added.
+- **Resizing**: a handle on the selected widget's bottom-right corner. It changes `xsize`,
+  `xysize`, `width` (on `null`) or `xmaximum`, the first that is a plain number, else adds
+  `xsize`/`ysize`; never below a pixel.
+- Every change, even of several properties, is one command: one undo step. A change that cannot
+  be made safely is refused with a message.
+- Tested: `RenpyScreenLayoutTest` (move, resize, drop, insert) and the UI test
+  `tuc_screenDesignerDragDropAndResize`, which drags with real mouse events on the canvas, drops
+  between two buttons of a used screen, adds with double-click and resizes with the handle.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

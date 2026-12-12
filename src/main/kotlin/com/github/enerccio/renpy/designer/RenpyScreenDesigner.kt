@@ -20,6 +20,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
+import kotlin.math.abs
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
@@ -79,6 +80,7 @@ class RenpyScreenDesigner(
     private val argsField = JBTextField(10)
     private val canvas = Canvas()
     private val status = JBLabel()
+    private val palette = RenpyScreenPalette.component { addWidget(it) }
     val structure = RenpyScreenStructure(
         project, base,
         onSelect = { node -> if (node.file != null && node.line != null) navigate(node.file, node.line) },
@@ -127,7 +129,10 @@ class RenpyScreenDesigner(
         })
         add(bar, BorderLayout.NORTH)
         add(JBSplitter(true, 0.62f).apply {
-            firstComponent = canvas
+            firstComponent = JPanel(BorderLayout()).apply {
+                add(com.intellij.ui.ScrollPaneFactory.createScrollPane(palette, com.intellij.ui.SideBorder.RIGHT), BorderLayout.WEST)
+                add(canvas, BorderLayout.CENTER)
+            }
             secondComponent = structure.component
         }, BorderLayout.CENTER)
         status.border = JBUI.Borders.empty(2, 6)
@@ -325,6 +330,76 @@ class RenpyScreenDesigner(
         return boxes.filter { it.file == relative && it.line in lines && it.kind != "ScreenDisplayable" }
     }
 
+    /** The widgets the selected statement made (what dragging moves). */
+    fun selectedBoxes(): List<RenpyScreenPreview.Box> {
+        val node = structure.selected ?: return emptyList()
+        val boxes = (lastResult as? RenpyScreenPreview.Rendered)?.boxes ?: return emptyList()
+        return boxes.filter { it.file == node.file && it.line == node.line && it.kind != "ScreenDisplayable" }
+    }
+
+    /** Adds [widget] where it was dropped: [x], [y] in the screen's virtual pixels. */
+    fun dropWidget(widget: RenpyScreenPalette.Widget, x: Double, y: Double): Boolean {
+        val r = lastResult as? RenpyScreenPreview.Rendered ?: return false
+        val screen = structure.screen ?: return false
+        val drop = RenpyScreenLayout.drop(screen, r.boxes, x, y, r.width, r.height)
+        val snippet = drop.pos?.let { RenpyScreenLayout.placed(widget.snippet, it) } ?: widget.snippet
+        return structure.insert(drop.container, drop.before, snippet, "add ${widget.name.lowercase()}")
+    }
+
+    /** [dropWidget] and [addWidget] by the palette's name for the widget (for UI tests). */
+    fun dropWidget(name: String, x: Double, y: Double): Boolean = RenpyScreenPalette.named(name)?.let { dropWidget(it, x, y) } ?: false
+    fun addWidget(name: String): Boolean = RenpyScreenPalette.named(name)?.let { addWidget(it) } ?: false
+
+    /** Adds [widget] to the selected statement if it holds others, else after it. */
+    fun addWidget(widget: RenpyScreenPalette.Widget): Boolean {
+        val what = "add ${widget.name.lowercase()}"
+        val node = structure.selected ?: structure.screen ?: return false
+        if (node.kind in RenpyScreenLayout.CONTAINERS || node.kind in BLOCKS) return structure.insert(node, null, widget.snippet, what)
+        val parent = structure.parentOf(node)
+        if (parent == null || parent.kind == "use" || parent.file != node.file) {
+            showStatus("Select the statement to add ${widget.name.lowercase()} to.", null)
+            return false
+        }
+        val next = parent.children.getOrNull(parent.children.indexOf(node) + 1)?.takeIf { it.kind != "elif" && it.kind != "else" }
+        return structure.insert(parent, next, widget.snippet, what)
+    }
+
+    /** The statement that lays [node] out: its parent, past if, for and use. */
+    private fun layoutParent(node: RenpyScreenPreview.Node): RenpyScreenPreview.Node? {
+        var p = structure.parentOf(node)
+        while (p != null && p.kind in BLOCKS + setOf("use", "transclude")) p = structure.parentOf(p)
+        return p
+    }
+
+    /** The area of [node]'s layout parent around [box]: the parent's box, or the screen. */
+    private fun parentArea(node: RenpyScreenPreview.Node, box: RenpyScreenPreview.Box, r: RenpyScreenPreview.Rendered): RenpyScreenLayout.Area {
+        val parent = layoutParent(node)
+        val around = parent?.let { p ->
+            r.boxes.filter { it.file == p.file && it.line == p.line && it.kind != "ScreenDisplayable" }
+                .firstOrNull { it.x <= box.x + 0.5 && it.y <= box.y + 0.5 && it.x + it.width >= box.x + box.width - 0.5 && it.y + it.height >= box.y + box.height - 0.5 }
+        }
+        return if (around != null) RenpyScreenLayout.Area(around.width, around.height) else RenpyScreenLayout.Area(r.width.toDouble(), r.height.toDouble())
+    }
+
+    /** Moves the selected statement's widget [box] by [dx], [dy] (virtual pixels), in its script. */
+    fun moveSelected(dx: Double, dy: Double, box: RenpyScreenPreview.Box? = selectedBoxes().firstOrNull()) {
+        val node = structure.selected ?: return
+        val r = lastResult as? RenpyScreenPreview.Rendered ?: return
+        val b = box ?: return
+        val changes = RenpyScreenLayout.move(node.properties, dx, dy, RenpyScreenLayout.Area(b.width, b.height), parentArea(node, b, r),
+            RenpyScreenLayout.stackedBy(layoutParent(node)?.kind))
+        structure.applyLayout(node, "move ${node.kind}", changes)
+    }
+
+    /** Resizes the selected statement's widget [box] by [dw], [dh] (virtual pixels), in its script. */
+    fun resizeSelected(dw: Double, dh: Double, box: RenpyScreenPreview.Box? = selectedBoxes().firstOrNull()) {
+        val node = structure.selected ?: return
+        val r = lastResult as? RenpyScreenPreview.Rendered ?: return
+        val b = box ?: return
+        val changes = RenpyScreenLayout.resize(node.properties, dw, dh, RenpyScreenLayout.Area(b.width, b.height), parentArea(node, b, r))
+        structure.applyLayout(node, "resize ${node.kind}", changes)
+    }
+
     /** Where [box]'s centre is drawn in the canvas (UI tests click there). */
     fun pointOf(box: RenpyScreenPreview.Box): java.awt.Point? = canvas.pointOf(box)
 
@@ -345,6 +420,16 @@ class RenpyScreenDesigner(
         var result: RenpyScreenPreview.Rendered? = null
         private var hover: RenpyScreenPreview.Box? = null
 
+        /** A drag of a selected widget: moving it, or its bottom right corner. */
+        private inner class Drag(val box: RenpyScreenPreview.Box, val resize: Boolean, val startX: Int, val startY: Int) {
+            var dx = 0
+            var dy = 0
+            var moved = false
+        }
+
+        private var drag: Drag? = null
+        private var dragged = false
+
         init {
             background = JBColor(Color(0x3c3f41), Color(0x2b2b2b))
             isOpaque = true
@@ -363,7 +448,48 @@ class RenpyScreenDesigner(
                     repaint()
                 }
 
+                override fun mousePressed(e: MouseEvent) {
+                    drag = null
+                    val r = result ?: return
+                    if (!javax.swing.SwingUtilities.isLeftMouseButton(e)) return
+                    val (ox, oy, scale) = placement(r)
+                    val handle = JBUI.scale(5)
+                    for (b in selectedBoxes()) {
+                        val right = ox + (b.x + b.width) * scale
+                        val bottom = oy + (b.y + b.height) * scale
+                        if (abs(e.x - right) <= handle && abs(e.y - bottom) <= handle) {
+                            drag = Drag(b, resize = true, e.x, e.y)
+                            return
+                        }
+                    }
+                    val (x, y) = toScreen(e.x, e.y) ?: return
+                    selectedBoxes().lastOrNull { x >= it.x && y >= it.y && x < it.x + it.width && y < it.y + it.height }
+                        ?.let { drag = Drag(it, resize = false, e.x, e.y) }
+                }
+
+                override fun mouseDragged(e: MouseEvent) {
+                    val d = drag ?: return
+                    d.dx = e.x - d.startX
+                    d.dy = e.y - d.startY
+                    if (abs(d.dx) > 3 || abs(d.dy) > 3) d.moved = true
+                    repaint()
+                }
+
+                override fun mouseReleased(e: MouseEvent) {
+                    val d = drag ?: return
+                    drag = null
+                    repaint()
+                    if (!d.moved) return
+                    dragged = true
+                    val scale = placement(result ?: return).third
+                    if (d.resize) resizeSelected(d.dx / scale, d.dy / scale, d.box) else moveSelected(d.dx / scale, d.dy / scale, d.box)
+                }
+
                 override fun mouseClicked(e: MouseEvent) {
+                    if (dragged) {
+                        dragged = false
+                        return
+                    }
                     val box = toScreen(e.x, e.y)?.let { (x, y) -> boxAt(x, y) } ?: return
                     navigate(box.file, box.line)
                     repaint()
@@ -371,6 +497,18 @@ class RenpyScreenDesigner(
             }
             addMouseListener(mouse)
             addMouseMotionListener(mouse)
+            transferHandler = object : javax.swing.TransferHandler() {
+                override fun canImport(support: TransferSupport): Boolean =
+                    support.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.stringFlavor) && result != null
+
+                override fun importData(support: TransferSupport): Boolean {
+                    if (!support.isDrop) return false
+                    val widget = RenpyScreenPalette.widgetOf(support.transferable) ?: return false
+                    val at = support.dropLocation.dropPoint
+                    val (x, y) = toScreen(at.x, at.y) ?: return false
+                    return dropWidget(widget, x, y)
+                }
+            }
         }
 
         /** Where the screen is drawn: x, y, and the scale of its virtual pixels. */
@@ -413,6 +551,20 @@ class RenpyScreenDesigner(
                     g2.stroke = BasicStroke(2f)
                     g2.draw(rect(b))
                 }
+                val handle = JBUI.scale(4).toDouble()
+                for (b in selectedBoxes()) {
+                    val r2 = rect(b)
+                    g2.color = Color(255, 160, 0)
+                    g2.fill(java.awt.geom.Rectangle2D.Double(r2.maxX - handle, r2.maxY - handle, 2 * handle, 2 * handle))
+                }
+                drag?.takeIf { it.moved }?.let { d ->
+                    val r2 = rect(d.box)
+                    val ghost = if (d.resize) java.awt.geom.Rectangle2D.Double(r2.x, r2.y, maxOf(1.0, r2.width + d.dx), maxOf(1.0, r2.height + d.dy))
+                    else java.awt.geom.Rectangle2D.Double(r2.x + d.dx, r2.y + d.dy, r2.width, r2.height)
+                    g2.color = Color(255, 160, 0)
+                    g2.stroke = BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(5f, 4f), 0f)
+                    g2.draw(ghost)
+                }
                 hover?.let {
                     g2.color = Color(80, 160, 255)
                     g2.stroke = BasicStroke(1.5f)
@@ -439,6 +591,9 @@ class RenpyScreenDesigner(
     }
 
     companion object {
+        /** Statements whose block holds widgets but that draw nothing themselves. */
+        private val BLOCKS = setOf("if", "elif", "else", "for")
+
         /** `screen name` at the start of a line (any indentation: also inside `init` blocks). */
         private val SCREEN = Regex("""(?m)^([ \t]*)screen[ \t]+([A-Za-z_][A-Za-z0-9_]*)""")
 

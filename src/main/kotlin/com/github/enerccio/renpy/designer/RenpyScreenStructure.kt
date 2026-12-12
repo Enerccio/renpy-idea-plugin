@@ -46,6 +46,11 @@ class RenpyScreenStructure(
     val table = JBTable(tableModel)
     private var updating = false
     private var nodes: List<RenpyScreenPreview.Node> = emptyList()
+    private var parents: Map<RenpyScreenPreview.Node, RenpyScreenPreview.Node> = emptyMap()
+
+    /** The screen's statement (the tree's top). */
+    var screen: RenpyScreenPreview.Node? = null
+        private set
 
     /** The statement whose properties are shown. */
     var selected: RenpyScreenPreview.Node? = null
@@ -93,6 +98,8 @@ class RenpyScreenStructure(
         try {
             root.removeAllChildren()
             nodes = screen?.walk()?.toList().orEmpty()
+            this.screen = screen
+            parents = buildMap { nodes.forEach { n -> n.children.forEach { put(it, n) } } }
             if (screen != null) root.add(treeNode(screen))
             treeModel.reload()
             expandAll()
@@ -125,6 +132,12 @@ class RenpyScreenStructure(
     fun nodeAt(file: String, line: Int): RenpyScreenPreview.Node? =
         nodes.lastOrNull { it.file == file && it.line == line }
             ?: nodes.lastOrNull { n -> n.file == file && n.properties.any { it.line == line } }
+
+    /** The statement that starts on [line] of [file] (not one with a property there). */
+    fun statementAt(file: String, line: Int): RenpyScreenPreview.Node? = nodes.lastOrNull { it.file == file && it.line == line }
+
+    /** The statement [node] is in. */
+    fun parentOf(node: RenpyScreenPreview.Node): RenpyScreenPreview.Node? = parents[node]
 
     /** Selects the statement on that line (see [nodeAt]); keeps the selection if there is none. */
     fun select(file: String, line: Int?) {
@@ -171,14 +184,46 @@ class RenpyScreenStructure(
         return FileDocumentManager.getInstance().getDocument(vf)
     }
 
-    private fun apply(node: RenpyScreenPreview.Node, what: String, edit: (CharSequence) -> RenpyScreenEdits.Edit?) {
-        val document = documentOf(node) ?: return report("Cannot open ${node.file}.")
-        val change = edit(document.charsSequence)
-            ?: return report("Could not $what here: change it in the editor.")
-        if (!document.isWritable) return report("${node.file} is read-only.")
+    private fun apply(node: RenpyScreenPreview.Node, what: String, edit: (CharSequence) -> RenpyScreenEdits.Edit?) =
+        applyAll(node, what) { text -> edit(text)?.let { listOf(it) } }
+
+    /**
+     * Makes the edits [edits] gives for the text of [node]'s file (all against that text, not
+     * overlapping) as one command; reports it when there are none. True if made.
+     */
+    private fun applyAll(node: RenpyScreenPreview.Node, what: String, edits: (CharSequence) -> List<RenpyScreenEdits.Edit>?): Boolean {
+        val document = documentOf(node) ?: return false.also { report("Cannot open ${node.file}.") }
+        val changes = edits(document.charsSequence)
+            ?: return false.also { report("Could not $what here: change it in the editor.") }
+        if (!document.isWritable) return false.also { report("${node.file} is read-only.") }
         WriteCommandAction.runWriteCommandAction(project, "Screen Designer: ${what.replaceFirstChar { it.uppercase() }}", null, {
-            document.replaceString(change.start, change.end, change.text)
+            for (c in changes.sortedByDescending { it.start }) document.replaceString(c.start, c.end, c.text)
         })
+        return true
+    }
+
+    /** Makes the changes a drag in the preview asks for (see [RenpyScreenLayout]) to [node]. */
+    fun applyLayout(node: RenpyScreenPreview.Node, what: String, changes: List<RenpyScreenLayout.Change>) {
+        if (changes.isEmpty()) return
+        val line = node.line ?: return
+        applyAll(node, what) { text ->
+            changes.map { c ->
+                when (c) {
+                    is RenpyScreenLayout.Set -> RenpyScreenEdits.setProperty(text, c.line, c.name, c.old, c.value)
+                    is RenpyScreenLayout.Add -> RenpyScreenEdits.addProperties(text, line, c.properties)
+                } ?: return@applyAll null
+            }
+        }
+    }
+
+    /**
+     * Puts [snippet] into [container]: before its child [before] (a statement it holds, in its file)
+     * or at its end. True if it did.
+     */
+    fun insert(container: RenpyScreenPreview.Node, before: RenpyScreenPreview.Node?, snippet: List<String>, what: String): Boolean {
+        val line = container.line ?: return false
+        val beforeLine = before?.takeIf { it.file == container.file }?.line
+        return applyAll(container, what) { text -> RenpyScreenEdits.insertChild(text, line, beforeLine, snippet) }
     }
 
     /** Sets property [name] of the selected statement to [value] (its source text). */
