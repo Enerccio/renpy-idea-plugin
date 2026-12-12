@@ -74,6 +74,21 @@ class RenpyConfigurable(private val project: Project) : BoundConfigurable("Ren'P
                     RenpySdkActions.download(project) { reloadSdks(it) }
                 }
             })
+            .addExtraAction(object : DumbAwareAction(
+                "Download Python Standard Library Sources",
+                "Download the CPython sources of the selected SDK's Python from python.org, so the debugger can step into the standard library",
+                AllIcons.Actions.Download,
+            ) {
+                override fun actionPerformed(e: AnActionEvent) {
+                    list.selectedValue?.let { com.github.enerccio.renpy.debug.RenpyStdlibSources.download(project, it) }
+                }
+
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = list.selectedValue?.isValid == true
+                }
+
+                override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+            })
             .addExtraAction(object : DumbAwareAction("Detect SDKs", "Look for SDKs in the usual folders", AllIcons.Actions.Find) {
                 override fun actionPerformed(e: AnActionEvent) {
                     RenpySdkActions.detect(project) { added -> reloadSdks(added.firstOrNull()) }

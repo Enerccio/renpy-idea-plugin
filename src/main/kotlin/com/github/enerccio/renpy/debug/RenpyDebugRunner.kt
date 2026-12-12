@@ -43,8 +43,10 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
         val runState = state as RenpyRunState
         val configuration = environment.runProfile as RenpyRunConfiguration
         val base = configuration.resolveGameBase() ?: throw ExecutionException("No game folder found")
-        val sdkHome = RenpyProjectSettings.getInstance(environment.project).sdk?.home
+        val sdk = RenpyProjectSettings.getInstance(environment.project).sdk
+        val sdkHome = sdk?.home
         FileDocumentManager.getInstance().saveAllDocuments()
+        RenpyStdlibSources.offerLater(environment.project, sdk)
         try {
             RenpyDebugFiles.ensure()
         } catch (e: IOException) {
@@ -75,7 +77,9 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
     private fun debugServer(state: RenpyDebugServerConfiguration.State, environment: ExecutionEnvironment): RunContentDescriptor? {
         val configuration = environment.runProfile as RenpyDebugServerConfiguration
         val base = RenpyProjectUtil.gameBase(environment.project)?.toNioPath()
-        val sdkHome = RenpyProjectSettings.getInstance(environment.project).sdk?.home
+        val sdk = RenpyProjectSettings.getInstance(environment.project).sdk
+        val sdkHome = sdk?.home
+        RenpyStdlibSources.offerLater(environment.project, sdk)
         try {
             RenpyDebugFiles.ensure()
         } catch (e: IOException) {

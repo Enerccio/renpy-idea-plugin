@@ -1063,6 +1063,153 @@ class RenpyIdeUiTest {
     )
 
     /**
+     * The SDK's standard library is compiled only; with CPython's sources installed the debugger
+     * steps from a game script into `json.dumps` and stops at a breakpoint set in `json/encoder.py`.
+     */
+    @Test
+    fun tv_debuggerStepsIntoTheStandardLibrary() {
+        stopDebugSessions()
+        val stdlib = "K(\"com.github.enerccio.renpy.debug.RenpyStdlibSources\").getField(\"INSTANCE\").get(null)"
+        val dir = Path.of(js("""String($stdlib.getDir().toString());"""))
+        System.getProperty("ui.cpythonTgz")?.let { tgz ->
+            Files.createDirectories(dir)
+            val target = dir.resolve(Path.of(tgz).fileName.toString())
+            if (!Files.exists(target)) Files.copy(Path.of(tgz), target)
+        }
+        val installed = js(
+            """
+            var sdk = project.getService(K("com.github.enerccio.renpy.project.RenpyProjectSettings")).getSdk();
+            var m = $stdlib.install(sdk, null);
+            String(m.getPython() + " " + m.getKept() + " " + $stdlib.mirror(sdk.getHome()).toString());
+            """.trimIndent(),
+        )
+        println("stdlib sources: $installed")
+        val mirror = Path.of(installed.split(" ", limit = 3)[2])
+        val jsonInit = mirror.resolve("lib/python3.12/json/__init__.py")
+        val encoder = mirror.resolve("lib/python3.12/json/encoder.py")
+        assertTrue(Files.isRegularFile(jsonInit) && Files.isRegularFile(encoder))
+        val encoderLines = Files.readAllLines(encoder)
+        val encodeDef = encoderLines.indexOfFirst { it.trim() == "def encode(self, o):" }
+        val encodeBody = (encodeDef until encoderLines.size).first { encoderLines[it].trim().startsWith("if isinstance(o, str):") }
+        val initLines = Files.readAllLines(jsonInit)
+        val dumpsDef = initLines.indexOfFirst { it.startsWith("def dumps(") }
+        val dumpsEnd = (dumpsDef + 1 until initLines.size).first { initLines[it].startsWith("def ") }
+
+        val game = projectDir!!.resolve("game")
+        val source = game.resolve("zz_stdlib.rpy")
+        Files.writeString(
+            source,
+            """
+            init python:
+                import json
+
+            label zz_stdlib:
+                ${'$'} zz_json = json.dumps(41)
+                "[zz_json]"
+                return
+            """.trimIndent() + "\n",
+        )
+        val where = """
+            var s = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession();
+            var pos = s == null ? null : s.getCurrentPosition();
+            (s != null && s.isSuspended() && pos != null) ? (String(pos.getFile().getPath()) + ":" + (pos.getLine() + 1)) : "";
+        """.trimIndent()
+        try {
+            // The VFS learns of both files first, off the EDT.
+            js(
+                """
+                var lfs = com.intellij.openapi.vfs.LocalFileSystem.getInstance();
+                String(lfs.refreshAndFindFileByPath("${source.js()}") != null && lfs.refreshAndFindFileByPath("${encoder.js()}") != null);
+                """.trimIndent(),
+            ).let { assertEquals("true", it) }
+            js(
+                """
+                var util = com.intellij.xdebugger.XDebuggerUtil.getInstance();
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                var lfs = com.intellij.openapi.vfs.LocalFileSystem.getInstance();
+                var script = lfs.findFileByPath("${source.js()}");
+                var py = util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyPythonBreakpointType"));
+                app.runWriteAction(new java.lang.Runnable({ run: function () {
+                    var all = bm.getAllBreakpoints();
+                    for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                    bm.addLineBreakpoint(py, script.getUrl(), 4, null);
+                } }));
+                var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
+                var rm = com.intellij.execution.RunManager.getInstance(project);
+                var settings = rm.createConfiguration("UI test: stdlib", type.getFactory());
+                settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
+                settings.getConfiguration().setWarp("game/zz_stdlib.rpy:5");
+                rm.addConfiguration(settings);
+                com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            val first = waitFor("breakpoint on the json.dumps line", 180_000) { js(where).takeIf { it.isNotEmpty() } }
+            assertEquals("${source.js()}:5", first)
+
+            // Step Into lands in json.dumps, in the downloaded source. Under warp Ren'Py stops on the
+            // line once before it runs it (Step Into from there goes into Ren'Py), so it may take a
+            // resume to the line's second stop.
+            var at = first
+            var inDumps = ""
+            for (attempt in 0 until 3) {
+                js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stepInto(); "ok";""", edt = true)
+                inDumps = waitFor("step into json.dumps", 60_000) { js(where).takeIf { it.isNotEmpty() && it != at } }
+                println("stepped into: $inDumps")
+                if (inDumps.startsWith("${jsonInit.js()}:")) break
+                js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
+                Thread.sleep(1500)
+                at = waitFor("the json.dumps line again", 60_000) { js(where).takeIf { it.isNotEmpty() } }
+                assertEquals("${source.js()}:5", at)
+            }
+            assertTrue(inDumps, inDumps.startsWith("${jsonInit.js()}:"))
+            val line = inDumps.substringAfterLast(":").toInt()
+            assertTrue(inDumps, line - 1 in dumpsDef until dumpsEnd)
+
+            // A breakpoint set in the source stops the game where the SDK's compiled module runs.
+            // (Set only now: Ren'Py encodes JSON itself while it starts.)
+            js(
+                """
+                var util = com.intellij.xdebugger.XDebuggerUtil.getInstance();
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                var enc = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${encoder.js()}");
+                var plain = util.findBreakpointType(K("com.jetbrains.python.debugger.PyLineBreakpointType"));
+                app.runWriteAction(new java.lang.Runnable({ run: function () { bm.addLineBreakpoint(plain, enc.getUrl(), $encodeBody, null); } }));
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            Thread.sleep(1000)
+            js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
+            val inEncode = waitFor("breakpoint in JSONEncoder.encode", 60_000) { js(where).takeIf { it.isNotEmpty() && it != inDumps } }
+            assertEquals("${encoder.js()}:${encodeBody + 1}", inEncode)
+            val value = js(
+                """
+                var p2 = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().getDebugProcess();
+                String(p2.evaluate("o", false, false).getValue());
+                """.trimIndent(),
+            )
+            assertEquals("41", value)
+        } finally {
+            stopDebugSessions()
+            Files.deleteIfExists(source)
+            Files.deleteIfExists(game.resolve("zz_stdlib.rpyc"))
+            js(
+                """
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                app.runWriteAction(new java.lang.Runnable({ run: function () {
+                    var all = bm.getAllBreakpoints();
+                    for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                } }));
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+        }
+    }
+
+    /**
      * A script the game has only compiled: the IDE shows it decompiled, read-only, and the debugger
      * stops at breakpoints set in that copy and steps through it.
      */

@@ -196,6 +196,30 @@ A game, or a library used by one, can come with scripts only in compiled form: `
 - **Debugger**: Ren'Py names a compiled script's statements, and pydevd its Python frames, by the file the script was compiled from (`game/script.rpy`, absolute against the game's base), or by the `.rpyc`'s own path when the file was moved (`Script.finish_load`). `RenpyPositionConverter` maps those names that do not exist on disk to the decompiled copy and back, so stepping, stack frames and both kinds of breakpoints work in it.
 - **Checked against Ren'Py**: every compiled script of the 8.6.2 SDK (621: engine, launcher, tutorial, The Question and their translations) is decompiled and the text parsed again with Ren'Py's own parser; 609 give the same statement trees on the same lines. The rest are `testcase` files, Ren'Py 6 files under `renpy/common/_layout` and `_compat`, one screen statement a game registers at init, and one `use` whose arguments span lines (they come back on one line). The parser needs, for that check, the screen-language statements and stand-ins for creator-defined statements and ATL warpers, which a game registers while it starts.
 
+### 4.12 Standard library sources (v0.12)
+
+Ren'Py's Python has its standard library as `.pyc` only (`<sdk>/lib/python3.12/`), compiled with
+relative names (`lib/python3.12/json/__init__.py`), so pydevd reports those frames as
+`<game base>/lib/python3.12/…`, a file that does not exist.
+
+- `RenpyStdlibSources` asks the SDK's interpreter its version (`3.12.8`) and, once the user
+  agrees (a notification when a debug session starts, or Settings | Ren'Py | Download Python
+  Standard Library Sources), downloads `https://www.python.org/ftp/python/<v>/Python-<v>.tgz`
+  to `<system>/renpy-support/stdlib-sources/` (kept for every SDK with that Python).
+- `renpy_stdlib_sources.py`, run with the SDK's Python (`-I -B`), reads from the tarball only the
+  members named after one of the SDK's `.pyc` files, compiles each and keeps it only if the code
+  is identical to the `.pyc` or has the same line table. Nothing from the tarball is executed or
+  extracted under its own name. The result mirrors the SDK (`<mirror>/lib/python3.12/…`,
+  read-only) with a `manifest.json`. For 8.6.2: 448 kept (409 identical bytecode), `ssl` and
+  `sysconfig` left out (Ren'Py patched them), 350 without source (bundled third-party packages).
+- `RenpyPositionConverter` maps a missing `<base>/lib/python3.X/…` (or `<sdk>/lib/…`) frame to
+  the mirror and the mirror back, so stepping and breakpoints work there; an editor banner says
+  where the file comes from.
+- Tested: `RenpyStdlibSourcesTest` (a fake SDK library and tarball: kept, changed and missing
+  modules, the mapping both ways; with `RENPY_CPYTHON_TGZ`, the real 8.6.2 library) and the UI
+  test `tv_debuggerStepsIntoTheStandardLibrary` (Step Into `json.dumps` from a game script, a
+  breakpoint in `json/encoder.py`).
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

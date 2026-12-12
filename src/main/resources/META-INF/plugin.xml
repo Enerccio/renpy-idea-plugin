@@ -30,6 +30,7 @@
           with the store's variables at each stop. Nothing is added to the game.</li>
       <li>New Project: a Ren'Py game made by the selected SDK's own template, with resolution and colours</li>
       <li>Ren'Py Debug Server: debug games started from the Ren'Py launcher, a terminal or a build</li>
+      <li>Step into the Python standard library: CPython's sources of the SDK's Python, checked against the modules the SDK runs</li>
       <li>Distribute: build the game's packages from a run configuration</li>
       <li>Translations: dialogue and its translate blocks, and menu choices and _() strings and their
           translate strings blocks, linked both ways; what a language is missing and translations

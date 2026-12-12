@@ -30,9 +30,14 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 
-/** Says, above a decompiled script, where it comes from and that it is read-only. */
+/** Says, above a decompiled script or a standard library source, where it comes from and that it is read-only. */
 class RenpyDecompiledNotificationProvider : EditorNotificationProvider, DumbAware {
     override fun collectNotificationData(project: Project, file: VirtualFile): Function<in FileEditor, out JComponent?>? {
+        if (com.github.enerccio.renpy.debug.RenpyStdlibSources.isSource(file)) {
+            val from = com.github.enerccio.renpy.debug.RenpyStdlibSources.describe(file) ?: "CPython"
+            val text = "Standard library source from $from, checked to compile to the module the Ren'Py SDK runs. Read-only."
+            return Function { editor -> EditorNotificationPanel(editor, EditorNotificationPanel.Status.Info).text(text) }
+        }
         val scripts = RenpyDecompiledScripts.getInstance(project)
         if (!scripts.isDecompiled(file)) return null
         val script = scripts.scriptFor(file) ?: return null

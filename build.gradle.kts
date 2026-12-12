@@ -158,6 +158,8 @@ tasks {
         systemProperty("robot.url", "http://127.0.0.1:${robotPort.get()}")
         providers.gradleProperty("openProject").orNull?.let { systemProperty("ui.project", it) }
         providers.gradleProperty("renpySdkHome").orNull?.let { systemProperty("ui.sdkHome", it) }
+        // CPython's source tarball of the SDK's Python; without it the stdlib test downloads one.
+        providers.gradleProperty("cpythonTgz").orNull?.let { systemProperty("ui.cpythonTgz", it) }
         if (uiBackground) environment("SDL_MAC_BACKGROUND_APP", "1") // games a test starts itself
         outputs.upToDateWhen { false }
         testLogging { events("passed", "failed", "skipped"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }

@@ -9,6 +9,12 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   decompiled with the project SDK and shown read-only, every statement on its original line:
   their labels, screens and images resolve, and the debugger steps through them and stops at
   breakpoints in them. Opening a `.rpyc` opens its decompiled script.
+- The debugger steps into the Python standard library. Ren'Py ships it compiled only; on the first
+  debug session the plugin offers to download CPython's sources of the SDK's exact Python version
+  from python.org (also in Settings | Ren'Py), and keeps each module only if it compiles, with the
+  SDK's interpreter, to the module the SDK runs, line for line (448 of 450 for Ren'Py 8.6.2; the
+  two Ren'Py changed are left out). Breakpoints can be set in them too.
+- UI tests on macOS run the IDE and the games as background apps, so they do not take the focus.
 - After a crash, `traceback.txt` / `errors.txt` is printed into the run console (with links), as
   soon as Ren'Py writes it, instead of opening in the editor.
 - The tests run on Windows too.
