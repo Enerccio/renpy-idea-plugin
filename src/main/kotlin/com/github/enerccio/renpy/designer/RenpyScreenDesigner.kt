@@ -78,6 +78,26 @@ class RenpyScreenDesigner(
     private val screensModel = DefaultComboBoxModel<String>()
     private val screenCombo = ComboBox(screensModel)
     private val argsField = JBTextField(10)
+    private val deviceCombo = ComboBox(RenpyScreenPreview.Device.entries.toTypedArray()).apply {
+        selectedItem = RenpyScreenSamples.device(project)
+        toolTipText = "The device to render for: Ren'Py's screen variants and the game's variant-dependent settings"
+    }
+    private val languagesModel = DefaultComboBoxModel<String>(arrayOf(DEFAULT_LANGUAGE))
+    private val languageCombo = ComboBox(languagesModel).apply { toolTipText = "The language to render in (the game's translations)" }
+
+    /** Picks the device and the language (null: the game's own), as the toolbar does (for UI tests). */
+    fun pick(device: RenpyScreenPreview.Device, language: String?) {
+        deviceCombo.selectedItem = device
+        if (language != null && (0 until languagesModel.size).none { languagesModel.getElementAt(it) == language }) languagesModel.addElement(language)
+        languageCombo.selectedItem = language ?: DEFAULT_LANGUAGE
+    }
+
+    /** The status line's text. */
+    val statusText: String get() = status.text
+
+    /** The device and language shown (null: the game's own language). */
+    val device: RenpyScreenPreview.Device get() = deviceCombo.selectedItem as RenpyScreenPreview.Device
+    val language: String? get() = (languageCombo.selectedItem as String?)?.takeIf { it != DEFAULT_LANGUAGE }
     private val canvas = Canvas()
     private val status = JBLabel()
     private val palette = RenpyScreenPalette.component { addWidget(it) }
@@ -86,7 +106,7 @@ class RenpyScreenDesigner(
         onSelect = { node -> if (node.file != null && node.line != null) navigate(node.file, node.line) },
         propertiesOf = { statement, then ->
             scope.launch {
-                val names = preview.properties(base, statement)
+                val names = preview.properties(base, statement, device)
                 withContext(Dispatchers.EDT) { then(names) }
             }
         },
@@ -107,11 +127,12 @@ class RenpyScreenDesigner(
     val screen: String? get() = screenCombo.selectedItem as String?
 
     private val panel = JPanel(BorderLayout()).apply {
-        // Row one: the screen and Refresh; row two: the arguments, the whole width.
-        val bar = JPanel(java.awt.GridLayout(2, 1, 0, JBUI.scale(2)))
+        // Row one: the screen, Refresh, device and language (wrapping when narrow); row two: the
+        // arguments, the whole width.
+        val bar = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(2)))
         bar.border = JBUI.Borders.empty(2, 6)
         bar.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-            add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+            add(JPanel(com.intellij.util.ui.WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2))).apply {
                 add(JBLabel("Screen:"))
                 add(screenCombo)
                 add(JButton(AllIcons.Actions.Refresh).apply {
@@ -121,7 +142,14 @@ class RenpyScreenDesigner(
                         request()
                     }
                 })
-            }, BorderLayout.WEST)
+                // A label wraps with its picker.
+                fun labeled(label: String, c: JComponent) = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                    add(JBLabel(label))
+                    add(c)
+                }
+                add(labeled("Device:", deviceCombo))
+                add(labeled("Language:", languageCombo))
+            }, BorderLayout.CENTER)
         })
         bar.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             add(JBLabel("Arguments:"), BorderLayout.WEST)
@@ -143,6 +171,8 @@ class RenpyScreenDesigner(
             }
         })
         add(status, BorderLayout.SOUTH)
+        // The editor beside it keeps its room: the toolbar wraps, the preview scales.
+        minimumSize = java.awt.Dimension(JBUI.scale(160), JBUI.scale(120))
     }
 
     init {
@@ -152,6 +182,19 @@ class RenpyScreenDesigner(
         screenCombo.addActionListener {
             if (updating) return@addActionListener
             screen?.let { setArgs(RenpyScreenSamples.get(project, it)) }
+            request()
+        }
+        RenpyScreenSamples.language(project)?.let { saved ->
+            languagesModel.addElement(saved)
+            languageCombo.selectedItem = saved
+        }
+        deviceCombo.addActionListener {
+            RenpyScreenSamples.setDevice(project, device)
+            request()
+        }
+        languageCombo.addActionListener {
+            if (updating) return@addActionListener
+            RenpyScreenSamples.setLanguage(project, language)
             request()
         }
         argsField.document.addDocumentListener(object : SwingDocumentListener {
@@ -209,8 +252,12 @@ class RenpyScreenDesigner(
     }
 
     private suspend fun render() {
+        var device = RenpyScreenPreview.Device.DESKTOP
+        var language: String? = null
         val (name, args, text) = withContext(Dispatchers.EDT) {
             if (!panel.isShowing) return@withContext Triple(null, "", "")
+            device = this@RenpyScreenDesigner.device
+            language = this@RenpyScreenDesigner.language
             Triple(screen, argsField.text, textEditor.editor.document.text)
         }
         if (name == null) {
@@ -218,7 +265,7 @@ class RenpyScreenDesigner(
             return
         }
         withContext(Dispatchers.EDT) { status.text = "Rendering $name…"; status.foreground = UIUtil.getContextHelpForeground() }
-        val result = preview.render(base, name, args, relative, text)
+        val result = preview.render(base, name, args, relative, text, device, language)
         withContext(Dispatchers.EDT) { show(result, name) }
     }
 
@@ -232,12 +279,63 @@ class RenpyScreenDesigner(
                 structure.select(relative, caretLine())
                 argsField.emptyText.text = result.samples.ifEmpty { "None needed" }.let { "Sample values: $it" }
                 status.foreground = UIUtil.getContextHelpForeground()
-                status.text = "${result.width}×${result.height}, rendered by Ren'Py in ${result.millis} ms"
+                showLanguages(result.languages)
+                status.text = "${result.width}×${result.height}" +
+                    (if (result.variants.isEmpty()) "" else ", variants ${result.variants.joinToString(" ")}") +
+                    ", rendered by Ren'Py in ${result.millis} ms"
                 statusLine = null
+                variantNote(result.variants)?.let { status.text = it }
             }
             is RenpyScreenPreview.Failed -> showStatus(result.message, result.line, result.file)
         }
         canvas.repaint()
+    }
+
+    /** The language picker's choices: the game's own and its translations, the picked one kept. */
+    private fun showLanguages(languages: List<String>) {
+        val wanted = listOf(DEFAULT_LANGUAGE) + languages
+        val current = (0 until languagesModel.size).map { languagesModel.getElementAt(it) }
+        if (current == wanted || languages.isEmpty() && current.size <= 2) return
+        updating = true
+        try {
+            val selected = languageCombo.selectedItem
+            languagesModel.removeAllElements()
+            wanted.forEach { languagesModel.addElement(it) }
+            languageCombo.selectedItem = selected?.takeIf { it in wanted } ?: DEFAULT_LANGUAGE
+        } finally {
+            updating = false
+        }
+    }
+
+    /**
+     * When the caret's screen is a definition for a variant the device does not have
+     * (`variant "touch"` on the desktop), which one is shown instead; null otherwise.
+     */
+    fun variantNote(variants: List<String>): String? {
+        val wanted = variantAtCaret() ?: return null
+        if (wanted in variants) return null
+        val devices = RenpyScreenPreview.Device.entries.filter { d -> d.variant?.split(' ')?.contains(wanted) == true }
+        return "This definition is for variant \"$wanted\": the one shown is for ${variants.joinToString(" ").ifEmpty { "this device" }}." +
+            if (devices.isEmpty()) "" else " Pick ${devices.joinToString(" or ") { it.label }} to see it."
+    }
+
+    /** The `variant` of the screen definition the caret is in, if it has one. */
+    private fun variantAtCaret(): String? {
+        val doc = textEditor.editor.document
+        val caretLine = textEditor.editor.caretModel.logicalPosition.line
+        val header = definedScreens().lastOrNull { it.second - 1 <= caretLine } ?: return null
+        val headerLine = header.second - 1
+        val headerIndent = indentOf(doc.charsSequence.subSequence(doc.getLineStartOffset(headerLine), doc.getLineEndOffset(headerLine)))
+        var l = headerLine + 1
+        while (l < doc.lineCount) {
+            val text = doc.charsSequence.subSequence(doc.getLineStartOffset(l), doc.getLineEndOffset(l))
+            if (text.isNotBlank() && !text.trimStart().startsWith("#")) {
+                if (indentOf(text) <= headerIndent) break
+                VARIANT.find(text)?.let { return it.groupValues[1] }
+            }
+            l++
+        }
+        return null
     }
 
     private fun showStatus(message: String, line: Int?, inFile: String? = null) {
@@ -593,6 +691,8 @@ class RenpyScreenDesigner(
     companion object {
         /** Statements whose block holds widgets but that draw nothing themselves. */
         private val BLOCKS = setOf("if", "elif", "else", "for")
+        private const val DEFAULT_LANGUAGE = "Game's own"
+        private val VARIANT = Regex("^[ \\t]+variant[ \\t]+[\"']([A-Za-z0-9_]+)[\"']")
 
         /** `screen name` at the start of a line (any indentation: also inside `init` blocks). */
         private val SCREEN = Regex("""(?m)^([ \t]*)screen[ \t]+([A-Za-z_][A-Za-z0-9_]*)""")

@@ -316,6 +316,31 @@ statement's properties as a table (`RenpyScreenStructure`).
   `tuc_screenDesignerDragDropAndResize`, which drags with real mouse events on the canvas, drops
   between two buttons of a used screen, adds with double-click and resizes with the handle.
 
+### 4.16 Screen designer, phase 4: devices and languages (v0.13)
+
+- **Device** picker: Desktop (Ren'Py's own choice, `large pc`), Android phone, Android tablet,
+  Television, iPhone, iPad, with the variants the launcher's emulator uses
+  (`small phone touch android mobile`, …). Ren'Py reads them from `RENPY_VARIANT` at startup,
+  before the game's init code, which is what makes `gui.rpy`'s `if renpy.variant("small")`
+  settings and `variant "touch"` screens and styles apply. So each device is a preview process of
+  its own: the service keys processes by game and device, and keeps at most two alive (the one
+  used longest ago is stopped). The status line shows the variants rendered for.
+- When the caret is in a screen definition for a variant the device does not have (The Question's
+  touch `quick_menu` on the desktop), the status line says which definition is drawn instead and
+  which devices show the caret's.
+- **Language** picker: the game's own and its translations (`renpy.known_languages()`, sent on the
+  hook's ready line). The language is a property of each render: when it differs, the hook sets the
+  preference and calls `change_language(force=True)` (translations, language styles and fonts)
+  before it defines the edited file's screens and styles again.
+- Both are remembered per project.
+- The hook now also runs the game's `default` statements at start, as a new game and Ren'Py's lint
+  do, so screens that read defaulted variables (`quick_menu`) render.
+- The toolbar wraps when the preview is narrow, and the Design view has a small minimum size, so
+  the editor beside it keeps its room.
+- Tested: `RenpyScreenPreviewTest.testDevicesAndLanguages` (variants, the touch quick menu's lines
+  on a phone, French pixels differ and English returns exactly) and the UI test
+  `tud_screenDesignerDevicesAndLanguages`.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

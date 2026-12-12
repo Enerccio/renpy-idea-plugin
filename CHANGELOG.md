@@ -21,6 +21,12 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   goes at the drop point. Drag the selected widget to move it: its own position (pos, align,
   offset) changes when it is a plain number, else an offset is added. Drag its corner handle to
   resize it. Each change is one undo step.
+- Screen designer, fourth part: Device and Language pickers. The preview renders as on an Android
+  or iOS phone or tablet or a television (Ren'Py's screen variants, `variant "touch"` screens and
+  the GUI's small-screen settings) and in any of the game's translations. If the caret's screen is
+  defined for another variant, the status line says which device shows it.
+- The screen preview runs the game's `default` statements, so screens that use defaulted variables
+  (like the quick menu) render.
 
 ## 0.12.0
 

@@ -128,6 +128,41 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         assertFalse(Files.exists(base.resolve("traceback.txt")))
     }
 
+    private fun pixels(r: RenpyScreenPreview.Result): IntArray {
+        val image = (r as RenpyScreenPreview.Rendered).image
+        return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+    }
+
+    fun testDevicesAndLanguages() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        copyTheQuestion(sdk)
+        val preview = RenpyScreenPreview.getInstance(project)
+        val screensRpy = Files.readString(base.resolve("game/screens.rpy"))
+        val touchHeader = screensRpy.lines().indexOfFirst { it.trim() == "variant \"touch\"" }  // 0-based: the line after `screen quick_menu():`
+
+        // The desktop: Ren'Py's own variants, the quick menu that is not the touch one.
+        val desktopResult = blocking { preview.render(base, "quick_menu", "", null, null) }
+        val desktop = desktopResult as? RenpyScreenPreview.Rendered ?: return fail(desktopResult.toString())
+        assertEquals(listOf("large", "pc"), desktop.variants)
+        assertTrue(desktop.boxes.none { it.line > touchHeader })
+        assertTrue(desktop.languages.toString(), "french" in desktop.languages && "japanese" in desktop.languages)
+
+        // A phone: the touch quick menu, from its lines.
+        val phoneResult = blocking { preview.render(base, "quick_menu", "", null, null, RenpyScreenPreview.Device.PHONE) }
+        val phone = phoneResult as? RenpyScreenPreview.Rendered ?: return fail(phoneResult.toString())
+        assertEquals(listOf("small", "phone", "touch", "android", "mobile"), phone.variants)
+        assertTrue(phone.boxes.toString(), phone.boxes.any { it.line > touchHeader && it.kind == "MultiBox" })
+
+        // French, and back: the main menu's words change, then are as they were.
+        val english = pixels(blocking { preview.render(base, "main_menu", "", null, null) })
+        val french = blocking { preview.render(base, "main_menu", "", null, null, language = "french") }
+        assertTrue(french.toString(), french is RenpyScreenPreview.Rendered)
+        assertFalse(english.contentEquals(pixels(french)))
+        assertTrue(english.contentEquals(pixels(blocking { preview.render(base, "main_menu", "", null, null) })))
+        assertFalse(Files.exists(base.resolve("traceback.txt")))
+    }
+
     fun testAChangedFileRestartsThePreview() {
         val sdk = sdk ?: return
         RenpyProjectSettings.getInstance(project).sdkName = sdk.name

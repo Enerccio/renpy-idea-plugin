@@ -16,4 +16,18 @@ object RenpyScreenSamples {
         val props = PropertiesComponent.getInstance(project)
         if (args.isBlank()) props.unsetValue(key(screen)) else props.setValue(key(screen), args.trim())
     }
+
+    /** The device the designer previews for, per project. */
+    fun device(project: Project): RenpyScreenPreview.Device =
+        PropertiesComponent.getInstance(project).getValue("renpy.designer.device")
+            ?.let { name -> RenpyScreenPreview.Device.entries.firstOrNull { it.name == name } } ?: RenpyScreenPreview.Device.DESKTOP
+
+    fun setDevice(project: Project, device: RenpyScreenPreview.Device) =
+        PropertiesComponent.getInstance(project).setValue("renpy.designer.device", device.name, RenpyScreenPreview.Device.DESKTOP.name)
+
+    /** The language the designer previews in (null: the game's own), per project. */
+    fun language(project: Project): String? = PropertiesComponent.getInstance(project).getValue("renpy.designer.language")
+
+    fun setLanguage(project: Project, language: String?) =
+        PropertiesComponent.getInstance(project).setValue("renpy.designer.language", language)
 }

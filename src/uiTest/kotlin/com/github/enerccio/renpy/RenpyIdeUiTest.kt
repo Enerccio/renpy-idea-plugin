@@ -1372,6 +1372,75 @@ class RenpyIdeUiTest {
     }
 
     /**
+     * The designer's device and language: on a phone the caret's touch quick menu is the one drawn
+     * (with its lines); on the desktop the status says which device shows it; French changes the
+     * main menu's words. The picks are put back.
+     */
+    @Test
+    fun tud_screenDesignerDevicesAndLanguages() {
+        val screens = projectDir!!.resolve("game/screens.rpy")
+        val lines = Files.readString(screens).removePrefix("\uFEFF").lines()
+        val touch = lines.indexOfFirst { it.trim() == "variant \"touch\"" }
+        val hbox = (touch until lines.size).first { lines[it].trim() == "hbox:" }
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed != null ? ed.getPreviewEditor() : null;
+            var Device = K("com.github.enerccio.renpy.designer.RenpyScreenPreview${'$'}Device");
+            function device(name) { return Device.getMethod("valueOf", java.lang.String).invoke(null, name); }
+        """.trimIndent()
+        fun run(code: String): String = js("$designer\n$code", edt = true)
+        fun waitRendered(what: String, check: String) = waitFor(what, 180_000) {
+            run("var r = d.getLastResult(); (r != null && r.getBoxes && String(d.getLastScreen()) == 'quick_menu' && ($check)) ? 'ok' : '';")
+                .takeIf { it == "ok" }
+        }
+        try {
+            run(
+                """
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.openFile(com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${screens.js()}"), true);
+                ed = fem.getSelectedEditor(vf);
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition($hbox, 0));
+                ed.getPreviewEditor().pick(device("DESKTOP"), null);
+                'ok';
+                """.trimIndent(),
+            )
+            // The desktop draws the other quick menu, and says how to see this one.
+            waitRendered("the desktop's quick menu", "String(d.getStatusText()).indexOf('variant \"touch\"') >= 0")
+            assertTrue(run("String(d.getStatusText());").contains("Android phone"))
+            assertEquals("0", run("String(d.boxesAtCaret().size());"))
+
+            // A phone: the touch one, the caret's hbox among its widgets.
+            run("d.pick(device('PHONE'), null); 'ok';")
+            waitRendered("the phone's quick menu", "d.boxesAtCaret().size() > 0")
+            assertTrue(run("String(d.getStatusText());").contains("small phone touch"))
+
+            // French: the languages are the game's, and the words change.
+            run("d.pick(device('DESKTOP'), null); ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(${lines.indexOfFirst { it.startsWith("screen main_menu") }}, 0)); 'ok';")
+            waitFor("main menu in English", 180_000) {
+                run("var r = d.getLastResult(); (r != null && r.getBoxes && String(d.getLastScreen()) == 'main_menu' && r.getLanguages().contains('french')) ? 'ok' : '';").takeIf { it == "ok" }
+            }
+            val english = run("var i = d.getLastResult().getImage(); java.util.Arrays.hashCode(i.getRGB(0, 0, i.getWidth(), i.getHeight(), null, 0, i.getWidth())) + '';")
+            run("d.pick(device('DESKTOP'), 'french'); 'ok';")
+            waitFor("main menu in French", 180_000) {
+                run("var i = d.getLastResult().getImage(); var h = java.util.Arrays.hashCode(i.getRGB(0, 0, i.getWidth(), i.getHeight(), null, 0, i.getWidth())) + ''; (h != '$english') ? 'ok' : '';")
+                    .takeIf { it == "ok" }
+            }
+        } finally {
+            js(
+                """
+                $designer
+                if (d != null) d.pick(device("DESKTOP"), null);
+                com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+        }
+    }
+
+    /**
      * The SDK's standard library is compiled only; with CPython's sources installed the debugger
      * steps from a game script into `json.dumps` and stops at a breakpoint set in `json/encoder.py`.
      */

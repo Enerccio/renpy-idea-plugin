@@ -5,17 +5,20 @@
 # The command loads the game as Ren'Py does, starts the display without showing a window, and
 # serves the IDE on 127.0.0.1:$RENPY_IDE_PREVIEW_PORT, one JSON object per line each way:
 #
+# The device it renders for is the process's: RENPY_VARIANT, as for a game run (the ready line
+# lists `variants`; `languages` are the game's translations).
 #   {"op": "screens"}
 #       -> {"screens": [{"name", "variant", "file", "line", "parameters": [[name, has_default], ...]}]}
 #   {"op": "render", "screen": name, "args": "who='Eileen'", "out": "/abs/x.rgba",
-#    "file": "game/screens.rpy", "text": "<the file's current text>"}
+#    "file": "game/screens.rpy", "text": "<the file's current text>", "language": "french"}
 #       -> {"width", "height", "samples", "pixels": [w, h], "boxes": [[file, line, kind, x, y, w, h], ...]}
 #          Parameters `args` leaves without a value get a sample; `samples` says which (`who="Eileen"`).
 #          `out` gets the surface's pixels as they are: rows of `pitch` bytes, `bytes` (4) a pixel,
 #          a little-endian integer whose channels `masks` (r, g, b, a) give; pixels[0] x pixels[1]
 #          is the window's scale of the screen.
-#          With `text`, that file's screens are parsed again from it first, so edits that are not
-#          saved are shown. Boxes are in the screen's virtual pixels, in drawing order.
+#          `language` (null or "" for the game's own) switches the language first, as the
+#          preference does. With `text`, that file's screens are parsed again from it, so edits
+#          that are not saved are shown. Boxes are in the screen's virtual pixels, in drawing order.
 #          `tree`: the screen's statements, {kind, label, file, line, props: [[name, expr, line]],
 #          children}, with `use`d screens' statements inside their `use`.
 #   {"op": "properties", "statement": "textbutton"} -> {"properties": [names]}
@@ -37,6 +40,8 @@ init -1500 python:
         # What the first interaction would do: the game's (deferred) styles and its language.
         renpy.translation.change_language(renpy.game.preferences.language, force=True)
         renpy.display.screen.prepare_screens()
+        # The game's `default` variables, as at the start of a game (screens read them: quick_menu).
+        renpy.exports.execute_default_statement(True)
 
         class Item(object):
             """What the `choice` screen's `items` are made of."""
@@ -243,7 +248,17 @@ init -1500 python:
             walk(render, 0, 0)
             return rv
 
+        def set_language(language):
+            language = language or None
+            if language != renpy.game.preferences.language:
+                renpy.game.preferences.language = language
+                # Translations, the language's styles and its fonts; the game's own styles again.
+                renpy.translation.change_language(language, force=True)
+                renpy.display.screen.prepare_screens()
+
         def render(req):
+            if "language" in req:
+                set_language(req["language"])
             redefined = []
             if req.get("text") is not None and req.get("file"):
                 failed = redefine(req["file"], req["text"], redefined)
@@ -308,7 +323,11 @@ init -1500 python:
             writer.write(json.dumps(obj) + "\n")
             writer.flush()
 
-        reply({"ready": True, "version": renpy.version_only})
+        reply({
+            "ready": True, "version": renpy.version_only,
+            "variants": [v for v in renpy.config.variants if v],
+            "languages": sorted(l for l in renpy.known_languages() if l),
+        })
         for line in reader:
             if not line.strip():
                 continue

@@ -57,6 +57,21 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     /** A widget's area in the screen's virtual pixels, and the script line that made it. */
     data class Box(val file: String, val line: Int, val kind: String, val x: Double, val y: Double, val width: Double, val height: Double)
 
+    /**
+     * The device a preview is for: Ren'Py's variants for it (`RENPY_VARIANT`, as the launcher's
+     * emulator sets them); none for the computer the IDE runs on (`large pc`).
+     */
+    enum class Device(val label: String, val variant: String?) {
+        DESKTOP("Desktop", null),
+        PHONE("Android phone", "small phone touch android mobile"),
+        TABLET("Android tablet", "medium tablet touch android mobile"),
+        TV("Television", "small tv android mobile"),
+        IPHONE("iPhone", "small phone touch ios mobile"),
+        IPAD("iPad", "medium tablet touch ios mobile");
+
+        override fun toString() = label
+    }
+
     /** A property of a statement: its name, its value's source text, and the line that value is on. */
     data class Property(val name: String, val value: String, val line: Int)
 
@@ -75,10 +90,16 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     data class Rendered(
         val image: BufferedImage, val width: Int, val height: Int, val boxes: List<Box>, val samples: String, val millis: Long,
         val tree: Node? = null,
+        /** The variants the screen was rendered for (`small phone touch …`, `large pc`), the game's languages. */
+        val variants: List<String> = emptyList(),
+        val languages: List<String> = emptyList(),
     ) : Result
     data class Failed(val message: String, val file: String?, val line: Int?) : Result
 
-    private inner class Server(val base: Path, val process: Process, val socket: Socket) {
+    private inner class Server(val base: Path, val device: Device, val process: Process, val socket: Socket) {
+        var variants: List<String> = emptyList()
+        var languages: List<String> = emptyList()
+        var used = System.currentTimeMillis()
         val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
         val generation = generations[key(base)]?.get() ?: 0L
@@ -143,13 +164,13 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             listeners.forEach { it() }
             return
         }
-        for (k in servers.keys) {
+        for (k in servers.keys.map { it.substringBefore(DEVICE_SEPARATOR) }.toSet()) {
             if (p.startsWith("$k/")) invalidate(Path.of(k))
         }
     }
 
     /** The screens the game defines (with the SL2 language). */
-    suspend fun screens(base: Path): List<ScreenInfo> = call(base) { server ->
+    suspend fun screens(base: Path, device: Device = Device.DESKTOP): List<ScreenInfo> = call(base, device) { server ->
         val answer = server.ask(JsonObject().apply { addProperty("op", "screens") })
         answer.get("error")?.let { throw IOException(it.asString) }
         answer.getAsJsonArray("screens").map { e ->
@@ -165,12 +186,16 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     }
 
     /**
-     * Renders [screen] with [args] (Python keyword arguments, `who="Eileen"`). With [text], the
-     * screens of [file] (relative to [base]) are first defined again from it.
+     * Renders [screen] with [args] (Python keyword arguments, `who="Eileen"`) for [device] in
+     * [language] (null: the game's own). With [text], the screens of [file] (relative to [base])
+     * are first defined again from it.
      */
-    suspend fun render(base: Path, screen: String, args: String, file: String?, text: String?): Result = try {
-        call(base) { server ->
-            val out = dir.resolve("images").resolve(id(base) + ".rgba")
+    suspend fun render(
+        base: Path, screen: String, args: String, file: String?, text: String?,
+        device: Device = Device.DESKTOP, language: String? = null,
+    ): Result = try {
+        call(base, device) { server ->
+            val out = dir.resolve("images").resolve(id(base) + "-" + device.name.lowercase() + ".rgba")
             Files.createDirectories(out.parent)
             val started = System.nanoTime()
             val answer = server.ask(JsonObject().apply {
@@ -178,6 +203,7 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
                 addProperty("screen", screen)
                 addProperty("args", args)
                 addProperty("out", out.toString())
+                addProperty("language", language.orEmpty())
                 if (file != null && text != null) {
                     addProperty("file", file)
                     addProperty("text", text)
@@ -196,7 +222,7 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             }
             val tree = answer.get("tree")?.takeUnless { it.isJsonNull }?.asJsonObject?.let { node(it) }
             Rendered(image, answer.get("width").asInt, answer.get("height").asInt, boxes, answer.get("samples")?.asString.orEmpty(),
-                (System.nanoTime() - started) / 1_000_000, tree)
+                (System.nanoTime() - started) / 1_000_000, tree, server.variants, server.languages)
         }
     } catch (e: IOException) {
         Failed(e.message ?: e.toString(), null, null)
@@ -217,10 +243,10 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     private val propertyNames = ConcurrentHashMap<String, List<String>>()
 
     /** The properties a screen statement accepts (`textbutton` → action, xalign, …), as Ren'Py's parser lists them. */
-    suspend fun properties(base: Path, statement: String): List<String> {
+    suspend fun properties(base: Path, statement: String, device: Device = Device.DESKTOP): List<String> {
         propertyNames[statement]?.let { return it }
         val names = try {
-            call(base) { server ->
+            call(base, device) { server ->
                 val answer = server.ask(JsonObject().apply { addProperty("op", "properties"); addProperty("statement", statement) })
                 answer.getAsJsonArray("properties")?.map { it.asString }.orEmpty()
             }
@@ -231,22 +257,29 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
         return names
     }
 
-    private suspend fun <T> call(base: Path, block: (Server) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> call(base: Path, device: Device = Device.DESKTOP, block: (Server) -> T): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             lastUse = System.currentTimeMillis()
-            val k = key(base)
+            val k = key(base) + DEVICE_SEPARATOR + device.name
             var server = servers[k]
-            val current = generations[k]?.get() ?: 0L
+            val current = generations[key(base)]?.get() ?: 0L
             if (server != null && (!server.process.isAlive || server.generation != current)) {
                 server.stop()
                 servers.remove(k)
                 server = null
             }
             if (server == null) {
-                server = start(base)
+                // Each is a whole game in memory: the one used longest ago goes.
+                while (servers.size >= MAX_PROCESSES) {
+                    val oldest = servers.entries.minByOrNull { it.value.used } ?: break
+                    oldest.value.stop()
+                    servers.remove(oldest.key)
+                }
+                server = start(base, device)
                 servers[k] = server
                 scheduleIdleStop()
             }
+            server.used = System.currentTimeMillis()
             try {
                 block(server)
             } catch (e: IOException) {
@@ -259,11 +292,11 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
         }
     }
 
-    private fun start(base: Path): Server {
+    private fun start(base: Path, device: Device): Server {
         val sdk = RenpyProjectSettings.getInstance(project).sdk ?: throw IOException("No Ren'Py SDK is set for this project.")
         if (!sdk.isValid) throw IOException("The Ren'Py SDK at ${sdk.homePath} is not usable.")
         val hook = ensureHook()
-        val work = dir.resolve("games").resolve(id(base))
+        val work = dir.resolve("games").resolve(id(base) + if (device == Device.DESKTOP) "" else "-" + device.name.lowercase())
         Files.createDirectories(work.resolve("saves"))
         Files.createDirectories(work.resolve("log"))
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
@@ -277,6 +310,7 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             .withEnvironment("SDL_MAC_BACKGROUND_APP", "1")
             .withEnvironment("SDL_AUDIODRIVER", "dummy")
             .withEnvironment("PYTHONUNBUFFERED", "1")
+            .apply { if (device.variant != null) withEnvironment("RENPY_VARIANT", device.variant) }
         val process = cmd.toProcessBuilder()
             .redirectErrorStream(true)
             .redirectOutput(output.toFile())
@@ -305,9 +339,14 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             throw e
         }
         socket.soTimeout = REQUEST_TIMEOUT_MS
-        val s = Server(base, process, socket)
+        val s = Server(base, device, process, socket)
         val ready = s.reader.readLine() ?: throw IOException(startFailure(work, output))
-        LOG.info("Screen preview for $base: $ready")
+        LOG.info("Screen preview for $base (${device.label}): $ready")
+        runCatching {
+            val o = JsonParser.parseString(ready).asJsonObject
+            s.variants = o.getAsJsonArray("variants")?.map { it.asString }.orEmpty()
+            s.languages = o.getAsJsonArray("languages")?.map { it.asString }.orEmpty()
+        }
         return s
     }
 
@@ -369,6 +408,9 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
         fun getInstance(project: Project): RenpyScreenPreview = project.service()
 
         val dir: Path get() = Path.of(PathManager.getSystemPath(), "renpy-support", "designer")
+
+        private const val DEVICE_SEPARATOR = "|"
+        private const val MAX_PROCESSES = 2
 
         private fun key(base: Path): String = FileUtil.toSystemIndependentName(base.normalize().toString())
 
