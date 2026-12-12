@@ -31,6 +31,9 @@ class RenpyIdeUiTest {
         private val sdkHome: Path? = System.getProperty("ui.sdkHome")?.let { Path.of(it) }
         private lateinit var robot: RemoteRobot
 
+        /** A path as it can be pasted into the robot's JavaScript: forward slashes, which Java and the IDE take on Windows too. */
+        fun Any?.js(): String = toString().replace('\\', '/')
+
         private const val PLUGIN_ID = "com.github.enerccio.renpy"
         private const val SERVER_PORT = 5677
         private const val GUI_INIT_LINE = 12 // `gui.init(1280, 720)` in an `init python` block of gui.rpy
@@ -108,9 +111,21 @@ class RenpyIdeUiTest {
             }
         }
 
+        private val isWindows = System.getProperty("os.name").startsWith("Windows")
+
+        /**
+         * Running games of the test project. On macOS and Linux their command lines name the project
+         * folder and `run`; Windows does not give other processes' arguments to Java, so there it is
+         * any running `renpy.exe` of the test SDK (only the tests start games there).
+         */
         fun gameProcesses(): List<String> {
-            val p = ProcessBuilder("pgrep", "-fl", "${projectDir} run").redirectErrorStream(true).start()
-            return p.inputStream.bufferedReader().readLines().filter { it.isNotBlank() }
+            if (!isWindows) {
+                val p = ProcessBuilder("pgrep", "-fl", "${projectDir} run").redirectErrorStream(true).start()
+                return p.inputStream.bufferedReader().readLines().filter { it.isNotBlank() }
+            }
+            val launcher = sdkHome!!.resolve("lib/py3-windows-x86_64/renpy.exe").toString()
+            return ProcessHandle.allProcesses().filter { h -> h.info().command().map { it.equals(launcher, ignoreCase = true) }.orElse(false) }
+                .map { "${it.pid()} $launcher" }.toList()
         }
     }
 
@@ -124,7 +139,7 @@ class RenpyIdeUiTest {
             var holder = [""];
             app.invokeAndWait(new java.lang.Runnable({ run: function () {
             var registry = app.getService(K("com.github.enerccio.renpy.sdk.RenpySdkRegistry"));
-            var sdk = registry.add(new java.io.File("${sdkHome}").toPath(), false);
+            var sdk = registry.add(new java.io.File("${sdkHome.js()}").toPath(), false);
             // Start from "no SDK selected", so the run is repeatable against the same IDE.
             project.getService(K("com.github.enerccio.renpy.project.RenpyProjectSettings")).setSdkName(null);
             var configurable = K("com.github.enerccio.renpy.settings.RenpyConfigurable")
@@ -173,7 +188,7 @@ class RenpyIdeUiTest {
             val resolved = waitFor("`import renpy` resolves", 240_000) {
                 js(
                     """
-                    var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${probe}");
+                    var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${probe.js()}");
                     var out = "";
                     if (vf != null && !com.intellij.openapi.project.DumbService.isDumb(project)) {
                         var psi = com.intellij.openapi.application.ReadAction.compute(function () {
@@ -227,7 +242,7 @@ class RenpyIdeUiTest {
     fun t4_warpHere() {
         val result = js(
             """
-            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game/script.rpy");
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game/script.rpy");
             var editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openTextEditor(
                 new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, vf, ${WARP_LINE - 1}, 4), true);
             var action = com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction("Renpy.WarpHere");
@@ -267,7 +282,7 @@ class RenpyIdeUiTest {
                     // Inspections must run under a progress indicator.
                     out = com.intellij.openapi.progress.ProgressManager.getInstance().runProcess(new com.intellij.openapi.util.Computable({ compute: function () {
                       return com.intellij.openapi.application.ReadAction.compute(function () {
-                        var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game");
+                        var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game");
                         var files = [];
                         com.intellij.openapi.vfs.VfsUtilCore.iterateChildrenRecursively(base, null, function (f) {
                             if (!f.isDirectory() && (f.getExtension() == "rpy")) files.push(f);
@@ -297,7 +312,7 @@ class RenpyIdeUiTest {
                                 var key = all[j].getKind() + ":" + all[j].getRefName();
                                 if (samples[key] === undefined) {
                                     var targets = resolver.resolve(all[j]);
-                                    samples[key] = targets.isEmpty() ? "-" : String(targets.get(0).getContainingFile().getVirtualFile().getPath()).replace("${sdkHome}", "SDK").replace("${projectDir}", "GAME");
+                                    samples[key] = targets.isEmpty() ? "-" : String(targets.get(0).getContainingFile().getVirtualFile().getPath()).replace("${sdkHome.js()}", "SDK").replace("${projectDir.js()}", "GAME");
                                 }
                             }
                             for (var t = 0; t < tools.length; t++) {
@@ -369,9 +384,9 @@ class RenpyIdeUiTest {
                 var all = bm.getAllBreakpoints();
                 for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
                 bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyPythonBreakpointType")),
-                    lfs.refreshAndFindFileByPath("${projectDir}/game/gui.rpy").getUrl(), ${GUI_INIT_LINE - 1}, null);
+                    lfs.refreshAndFindFileByPath("${projectDir.js()}/game/gui.rpy").getUrl(), ${GUI_INIT_LINE - 1}, null);
                 bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyStatementBreakpointType")),
-                    lfs.refreshAndFindFileByPath("${projectDir}/game/script.rpy").getUrl(), ${WARP_LINE - 1}, null);
+                    lfs.refreshAndFindFileByPath("${projectDir.js()}/game/script.rpy").getUrl(), ${WARP_LINE - 1}, null);
             } }));
             var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
             var rm = com.intellij.execution.RunManager.getInstance(project);
@@ -441,7 +456,7 @@ class RenpyIdeUiTest {
             var c = settings.getConfiguration();
             c.setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("DISTRIBUTE").get(null));
             c.setPackages("pc");
-            c.setDestination("$dest");
+            c.setDestination("${dest.js()}");
             rm.addConfiguration(settings);
             com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultRunExecutor.getRunExecutorInstance());
             "ok";
@@ -467,7 +482,7 @@ class RenpyIdeUiTest {
                 var all = bm.getAllBreakpoints();
                 for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
                 bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyStatementBreakpointType")),
-                    com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game/script.rpy").getUrl(), ${WARP_LINE - 1}, null);
+                    com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game/script.rpy").getUrl(), ${WARP_LINE - 1}, null);
             } }));
             var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.debug.RenpyDebugServerConfigurationType"));
             var rm = com.intellij.execution.RunManager.getInstance(project);
@@ -567,7 +582,7 @@ class RenpyIdeUiTest {
             var holder = [""];
             app.runReadAction(new java.lang.Runnable({ run: function () {
                 var ilm = com.intellij.lang.injection.InjectedLanguageManager.getInstance(project);
-                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game");
+                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir.js()}/game");
                 var out = new java.util.TreeSet();
                 var kids = base.getChildren();
                 for (var i = 0; i < kids.length; i++) {
@@ -610,7 +625,7 @@ class RenpyIdeUiTest {
             app.runReadAction(new java.lang.Runnable({ run: function () {
                 var tr = K("com.github.enerccio.renpy.translation.RenpyTranslations").getField("INSTANCE").get(null);
                 var ids = K("com.github.enerccio.renpy.translation.RenpyTranslationIds").getField("INSTANCE").get(null);
-                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/script.rpy");
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir.js()}/game/script.rpy");
                 var psi = com.intellij.psi.PsiManager.getInstance(project).findFile(vf);
                 var languages = tr.languages(project);
                 var all = [];
@@ -638,7 +653,7 @@ class RenpyIdeUiTest {
         try {
             js(
                 """
-                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}");
+                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir.js()}");
                 var gen = K("com.github.enerccio.renpy.translation.RenpyTranslationGenerator").getField("INSTANCE").get(null);
                 var options = K("com.github.enerccio.renpy.translation.RenpyTranslateOptions").getConstructor(java.lang.String, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE).newInstance("testlang", true, false);
                 gen.generate(project, base, options);
@@ -666,7 +681,7 @@ class RenpyIdeUiTest {
             assertTrue(java.nio.file.Files.isRegularFile(tl.resolve("script.rpy")))
         } finally {
             tl.toFile().deleteRecursively()
-            js("com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath(\"${projectDir}/game\").refresh(false, true); \"\";")
+            js("com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath(\"${projectDir.js()}/game\").refresh(false, true); \"\";")
         }
     }
 
@@ -678,7 +693,7 @@ class RenpyIdeUiTest {
             var holder = [""];
             app.runReadAction(new java.lang.Runnable({ run: function () {
                 var st = K("com.github.enerccio.renpy.translation.RenpyStringTranslations").getField("INSTANCE").get(null);
-                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game");
+                var base = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir.js()}/game");
                 var languages = st.languages(project);
                 var strings = 0, untranslated = [], olds = 0, stale = [];
                 com.intellij.openapi.vfs.VfsUtilCore.iterateChildrenRecursively(base, null, function (f) {
@@ -766,7 +781,7 @@ class RenpyIdeUiTest {
             var g = img.createGraphics();
             panel.paint(g);
             g.dispose();
-            javax.imageio.ImageIO.write(img, "png", new java.io.File("$image"));
+            javax.imageio.ImageIO.write(img, "png", new java.io.File("${image.js()}"));
             "selected=" + selected + " size=" + size.width + "x" + size.height;
             """.trimIndent(),
             edt = true,
@@ -821,7 +836,7 @@ class RenpyIdeUiTest {
             var g = img.createGraphics();
             view.printAll(g);
             g.dispose();
-            javax.imageio.ImageIO.write(img, "png", new java.io.File("$image"));
+            javax.imageio.ImageIO.write(img, "png", new java.io.File("${image.js()}"));
             "";
             """.trimIndent(),
             edt = true,
@@ -839,10 +854,10 @@ class RenpyIdeUiTest {
         val file = projectDir!!.resolve("game/zz_checks.rpy")
         // Written as an editor outside the IDE would: the IDE learns of it from the file system.
         Files.writeString(file, script)
-        js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("$file"); "";""")
+        js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${file.js()}"); "";""")
         js(
             """
-            var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+            var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${file.js()}");
             com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openTextEditor(
                 new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, f, 0), true);
             "";
@@ -853,7 +868,7 @@ class RenpyIdeUiTest {
             val lint = waitFor("lint results", 120_000) {
                 js(
                     """
-                    var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/zz_checks.rpy");
+                    var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir.js()}/game/zz_checks.rpy");
                     var ps = K("com.github.enerccio.renpy.inspection.RenpyLintService").getMethod("getInstance", com.intellij.openapi.project.Project).invoke(null, project).problems(f);
                     var out = [];
                     for (var i = 0; i < ps.size(); i++) out.push(ps.get(i).getLine() + " " + ps.get(i).getMessage());
@@ -876,7 +891,7 @@ class RenpyIdeUiTest {
                 val text = js(
                     """
                     app.runReadAction(new com.intellij.openapi.util.Computable({ compute: function () {
-                        var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir}/game/zz_checks.rpy");
+                        var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${projectDir.js()}/game/zz_checks.rpy");
                         var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(f);
                         var hs = com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl.getHighlights(doc, com.intellij.lang.annotation.HighlightSeverity.WEAK_WARNING, project);
                         var out = [];
@@ -897,7 +912,7 @@ class RenpyIdeUiTest {
         } finally {
             Files.deleteIfExists(file)
             Files.deleteIfExists(projectDir!!.resolve("game/zz_checks.rpyc"))
-            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game").refresh(false, true); "";""")
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game").refresh(false, true); "";""")
         }
     }
 
@@ -907,11 +922,11 @@ class RenpyIdeUiTest {
         val file = projectDir!!.resolve("game/zz_indent.rpy")
         Files.writeString(file, "label zz_indent:\n  menu:\n      \"A\":\n         return\n")
         try {
-            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("$file"); "";""")
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${file.js()}"); "";""")
             // Opened and run from a write-safe event, as a menu click would.
             js(
                 """
-                var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+                var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${file.js()}");
                 com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(new java.lang.Runnable({ run: function () {
                     var editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openTextEditor(
                         new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, f, 0), true);
@@ -933,7 +948,7 @@ class RenpyIdeUiTest {
                     var children = am.getAction("CodeFormatGroup").getChildActionsOrStubs();
                     var inGroup = false;
                     for (var i = 0; i < children.length; i++) if (am.getId(children[i]) == "Renpy.NormalizeIndentation") inGroup = true;
-                    var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+                    var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${file.js()}");
                     var text = app.runReadAction(new com.intellij.openapi.util.Computable({ compute: function () {
                         return com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(f).getText();
                     }}));
@@ -946,14 +961,14 @@ class RenpyIdeUiTest {
         } finally {
             js(
                 """
-                var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("$file");
+                var f = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${file.js()}");
                 if (f != null) com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(f);
                 "";
                 """.trimIndent(),
                 edt = true,
             )
             Files.deleteIfExists(file)
-            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir}/game").refresh(false, true); "";""")
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game").refresh(false, true); "";""")
         }
     }
 
@@ -1000,7 +1015,7 @@ class RenpyIdeUiTest {
             var view = f.imagesView(project);
             var img = new java.awt.image.BufferedImage(Math.max(1, view.getWidth()), Math.max(1, view.getHeight()), java.awt.image.BufferedImage.TYPE_INT_ARGB);
             var g = img.createGraphics(); view.paint(g); g.dispose();
-            javax.imageio.ImageIO.write(img, "png", new java.io.File("$shot"));
+            javax.imageio.ImageIO.write(img, "png", new java.io.File("${shot.js()}"));
             "";
             """.trimIndent(),
             edt = true,
@@ -1017,7 +1032,7 @@ class RenpyIdeUiTest {
         """
         var ps = com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects();
         var p = null;
-        for (var i = 0; i < ps.length; i++) if (String(ps[i].getBasePath()) == "$basePath") p = ps[i];
+        for (var i = 0; i < ps.length; i++) if (String(ps[i].getBasePath()) == "${basePath.js()}") p = ps[i];
         if (p == null || !p.isInitialized()) "";
         else {
             var excluded = [];
@@ -1026,7 +1041,7 @@ class RenpyIdeUiTest {
                 var entries = com.intellij.openapi.roots.ModuleRootManager.getInstance(modules[m]).getContentEntries();
                 for (var e = 0; e < entries.length; e++) {
                     var urls = entries[e].getExcludeFolderUrls();
-                    for (var u = 0; u < urls.size(); u++) excluded.push(String(urls.get(u)).replace("file://$basePath/", ""));
+                    for (var u = 0; u < urls.size(); u++) excluded.push(String(urls.get(u)).replace("file://${basePath.js()}/", ""));
                 }
             }
             excluded.sort();
@@ -1038,7 +1053,7 @@ class RenpyIdeUiTest {
             var files = [];
             for (var f = 0; f < open.length; f++) files.push(String(open[f].getName()));
             var settings = p.getService(K("com.github.enerccio.renpy.project.RenpyProjectSettings"));
-            "excluded=" + excluded.join(",") + ";python=" + (sdk == null ? "none" : String(sdk.getHomePath()).indexOf("$sdkHome") == 0 ? "bundled" : String(sdk.getHomePath()))
+            "excluded=" + excluded.join(",") + ";python=" + (sdk == null ? "none" : String(sdk.getHomePath()).indexOf("${sdkHome.js()}") == 0 ? "bundled" : String(sdk.getHomePath()))
                 + ";runs=" + names.join(",") + ";open=" + files.join(",") + ";pending=" + settings.getPendingNewProjectSetup();
         }
         """.trimIndent(),
@@ -1048,7 +1063,7 @@ class RenpyIdeUiTest {
         js(
             """
             var ps = com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects();
-            for (var i = 0; i < ps.length; i++) if (String(ps[i].getBasePath()) == "$basePath") {
+            for (var i = 0; i < ps.length; i++) if (String(ps[i].getBasePath()) == "${basePath.js()}") {
                 var p = ps[i];
                 app.invokeLater(new java.lang.Runnable({ run: function () {
                     com.intellij.openapi.project.ex.ProjectManagerEx.getInstanceEx().closeAndDispose(p);
@@ -1081,7 +1096,7 @@ class RenpyIdeUiTest {
                     // As the New Project dialog's Create button does: inside an action.
                     var section = com.intellij.util.SlowOperations.startSection(com.intellij.util.SlowOperations.ACTION_PERFORM);
                     try {
-                        com.intellij.ide.util.projectWizard.AbstractNewProjectStep.doGenerateProject(null, "$base", gen, peer.getSettings());
+                        com.intellij.ide.util.projectWizard.AbstractNewProjectStep.doGenerateProject(null, "${base.js()}", gen, peer.getSettings());
                     } finally {
                         section.finish();
                     }
@@ -1144,7 +1159,7 @@ class RenpyIdeUiTest {
         js(
             """
             app.invokeLater(new java.lang.Runnable({ run: function () {
-                com.intellij.ide.impl.ProjectUtil.openOrImport(java.nio.file.Path.of("$base"), null, true);
+                com.intellij.ide.impl.ProjectUtil.openOrImport(java.nio.file.Path.of("${base.js()}"), null, true);
             } }), com.intellij.openapi.application.ModalityState.nonModal());
             "";
             """.trimIndent(),
@@ -1178,7 +1193,7 @@ class RenpyIdeUiTest {
             if (holder.length > 1) {
                 var s = holder[1];
                 K("com.github.enerccio.renpy.newproject.RenpyProjectGenerator").getField("Companion").get(null)
-                    .generate(s.getSdk(), java.nio.file.Path.of("$dir"), s);
+                    .generate(s.getSdk(), java.nio.file.Path.of("${dir.js()}"), s);
             }
             holder[0];
             """.trimIndent(),

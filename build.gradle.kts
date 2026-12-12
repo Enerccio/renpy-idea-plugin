@@ -121,6 +121,9 @@ intellijPlatformTesting {
                         "-Dide.mac.message.dialogs.as.sheets=false",
                         "-Djb.privacy.policy.text=<!--999.999-->",
                         "-Djb.consents.confirmation.enabled=false",
+                        // A fresh sandbox shows the "Meet the Islands Theme" welcome; while that modal
+                        // dialog is open the IDE does not index, so the tests would wait forever.
+                        "-Dide.experimental.ui.onboarding=false",
                         "-Didea.trust.all.projects=true",
                         "-Dide.show.tips.on.startup.default.value=false",
                     )

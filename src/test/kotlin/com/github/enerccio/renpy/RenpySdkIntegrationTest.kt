@@ -19,6 +19,7 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.invariantSeparatorsPathString
 
 /**
  * Runs against a real, extracted Ren'Py SDK. Skipped unless RENPY_SDK_HOME points at one, e.g.
@@ -176,7 +177,7 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
             assertTrue(text.takeLast(3000), expected.size > 10)
 
             copy.resolve("game").toFile().walk().filter { it.extension == "rpy" }.forEach {
-                myFixture.addFileToProject(copy.relativize(it.toPath()).toString(), it.readText())
+                myFixture.addFileToProject(copy.relativize(it.toPath()).invariantSeparatorsPathString, it.readText())
             }
             val stats = com.github.enerccio.renpy.stats.RenpyDialogueStats.compute(project)
             val actual = mutableMapOf<String, Triple<Int, Int, Int>>()
@@ -251,11 +252,11 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
         val sdk = sdk ?: return
         lintCopy(sdk, "tutorial", emptyMap()) { copy, output ->
             val lint = lintUnreachable(output)
-            val files = copy.resolve("game").toFile().walk().filter { it.extension == "rpy" && !it.path.contains("/tl/") }.toList()
-            files.forEach { myFixture.addFileToProject(copy.relativize(it.toPath()).toString(), it.readText()) }
+            val files = copy.resolve("game").toFile().walk().filter { it.extension == "rpy" && !it.invariantSeparatorsPath.contains("/tl/") }.toList()
+            files.forEach { myFixture.addFileToProject(copy.relativize(it.toPath()).invariantSeparatorsPathString, it.readText()) }
             var checked = 0
             for (f in files) {
-                val path = copy.relativize(f.toPath()).toString()
+                val path = copy.relativize(f.toPath()).invariantSeparatorsPathString
                 // The tutorial's own `example` statement says what it reaches (lint's answer for it even
                 // changes from run to run); the inspection leaves it alone.
                 val lines = f.readLines()
@@ -473,11 +474,11 @@ class RenpySdkIntegrationTest : BasePlatformTestCase() {
             factory.createFileFromText(f.name, com.github.enerccio.renpy.lang.RenpyLanguage, f.readText().removePrefix("\uFEFF")),
         ).map { it.text }
         val gameFiles = base.resolve("game").toFile().walk()
-            .filter { it.isFile && (it.extension == "rpy" || it.extension == "rpym") && !it.path.contains("/tl/") }
+            .filter { it.isFile && (it.extension == "rpy" || it.extension == "rpym") && !it.invariantSeparatorsPath.contains("/tl/") }
         // renpy/common, but not what scanstrings ranks above priority 299 (developer, console, obsolete).
         val common = sdk.home.resolve("renpy/common").toFile()
         val commonFiles = common.walk().filter { f ->
-            val rel = f.relativeTo(common).path
+            val rel = f.relativeTo(common).invariantSeparatorsPath
             f.isFile && (f.extension == "rpy" || f.extension == "rpym") &&
                 listOf("_compat/", "_layout/", "00layout.rpy", "00console.rpy", "_developer/").none { rel.startsWith(it) }
         }
