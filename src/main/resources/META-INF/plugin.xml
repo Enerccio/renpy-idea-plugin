@@ -8,7 +8,7 @@
       <li>Ren'Py SDK management: download SDKs from renpy.org (SHA-256 checked) or add existing ones</li>
       <li>The SDK's bundled Python as the project interpreter</li>
       <li>Run, Lint, Compile and Warp Here run configurations that start the SDK directly</li>
-      <li>Clickable Ren'Py tracebacks and lint messages; traceback.txt opens after a crash</li>
+      <li>Clickable Ren'Py tracebacks and lint messages; after a crash, traceback.txt is shown in the run console</li>
       <li>Syntax highlighting for .rpy and .rpym files, with names colored by kind</li>
       <li>Go to declaration, find usages, rename and completion for labels, screens, images
           (including those from game/images), characters, transforms, transitions and styles,
@@ -68,6 +68,8 @@
         <backspaceHandlerDelegate implementation="com.github.enerccio.renpy.editor.RenpyBackspaceHandler"/>
         <lang.findUsagesProvider language="RenPy" implementationClass="com.github.enerccio.renpy.resolve.RenpyFindUsagesProvider"/>
         <additionalLibraryRootsProvider implementation="com.github.enerccio.renpy.index.RenpySdkLibraryProvider"/>
+        <editorNotificationProvider implementation="com.github.enerccio.renpy.decompile.RenpyDecompiledNotificationProvider"/>
+        <fileEditorProvider implementation="com.github.enerccio.renpy.decompile.RenpyCompiledEditorProvider"/>
         <localInspection language="RenPy" shortName="RenpyUndefinedReference" groupName="Ren'Py"
                          displayName="Undefined label, screen, image or name" enabledByDefault="true" level="WARNING"
                          implementationClass="com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection"/>
@@ -166,6 +168,8 @@
         </action>
     </actions>
     <projectListeners>
+        <listener class="com.github.enerccio.renpy.decompile.RenpyDecompiledFilesListener"
+                  topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
         <listener class="com.github.enerccio.renpy.inspection.RenpyLintFileListener"
                   topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
     </projectListeners>

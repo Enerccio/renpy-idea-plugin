@@ -1,6 +1,7 @@
 package com.github.enerccio.renpy.index
 
 import com.github.enerccio.renpy.RenpyIcons
+import com.github.enerccio.renpy.decompile.RenpyDecompiledScripts
 import com.github.enerccio.renpy.project.RenpyProjectSettings
 import com.intellij.navigation.ItemPresentation
 import com.intellij.openapi.application.ModalityState
@@ -50,11 +51,23 @@ object RenpySdkCommon {
 
 class RenpySdkLibraryProvider : AdditionalLibraryRootsProvider() {
     override fun getAdditionalProjectLibraries(project: Project): Collection<SyntheticLibrary> {
-        val dir = RenpySdkCommon.dir(project) ?: return emptyList()
-        return listOf(RenpySdkLibrary(dir))
+        val decompiled = RenpyDecompiledScripts.getInstance(project).roots()
+        val dir = RenpySdkCommon.dir(project)
+        return listOfNotNull(dir?.let { RenpySdkLibrary(it) }, decompiled.takeIf { it.isNotEmpty() }?.let { RenpyDecompiledLibrary(it) })
     }
 
-    override fun getRootsToWatch(project: Project): Collection<VirtualFile> = listOfNotNull(RenpySdkCommon.dir(project))
+    override fun getRootsToWatch(project: Project): Collection<VirtualFile> =
+        listOfNotNull(RenpySdkCommon.dir(project)) + RenpyDecompiledScripts.getInstance(project).roots()
+}
+
+/** Scripts the game has only compiled, decompiled (see [RenpyDecompiledScripts]). */
+private class RenpyDecompiledLibrary(private val roots: List<VirtualFile>) : SyntheticLibrary(), ItemPresentation {
+    override fun getSourceRoots(): Collection<VirtualFile> = roots
+    override fun equals(other: Any?): Boolean = other is RenpyDecompiledLibrary && other.roots == roots
+    override fun hashCode(): Int = roots.hashCode()
+    override fun getPresentableText(): String = RenpyDecompiledScripts.LIBRARY_NAME
+    override fun getLocationString(): String? = null
+    override fun getIcon(unused: Boolean): Icon = RenpyIcons.RENPY
 }
 
 private class RenpySdkLibrary(private val dir: VirtualFile) : SyntheticLibrary(), ItemPresentation {

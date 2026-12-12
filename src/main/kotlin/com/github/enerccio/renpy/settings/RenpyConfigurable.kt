@@ -132,6 +132,7 @@ class RenpyConfigurable(private val project: Project) : BoundConfigurable("Ren'P
         settings.lintAfterSave = lintAfterSave
         RenpyLintService.getInstance(project).request()
         RenpySdkCommon.fireChanged(project, oldCommon)
+        com.github.enerccio.renpy.decompile.RenpyDecompiledScripts.getInstance(project).refresh()
         val sdk = settings.sdk
         if (sdk != null && useSdkPython) {
             try {

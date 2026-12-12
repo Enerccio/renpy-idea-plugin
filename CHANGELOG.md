@@ -3,6 +3,16 @@
 All notable changes to the Ren'Py Support plugin. Every feature that mirrors a Ren'Py behaviour is
 tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
 
+## 0.12.0
+
+- Scripts a game has only compiled (`.rpyc`, `.rpymc`, also inside `.rpa` archives) are
+  decompiled with the project SDK and shown read-only, every statement on its original line:
+  their labels, screens and images resolve, and the debugger steps through them and stops at
+  breakpoints in them. Opening a `.rpyc` opens its decompiled script.
+- After a crash, `traceback.txt` / `errors.txt` is printed into the run console (with links), as
+  soon as Ren'Py writes it, instead of opening in the editor.
+- The tests run on Windows too.
+
 ## 0.11.0
 
 - Translation identifiers for monologue (triple-quoted) dialogue: one per paragraph, in every

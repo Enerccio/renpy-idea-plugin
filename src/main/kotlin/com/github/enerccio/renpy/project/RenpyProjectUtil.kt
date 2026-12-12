@@ -31,8 +31,8 @@ object RenpyProjectUtil {
     fun gameBase(project: Project): VirtualFile? {
         val configured = RenpyProjectSettings.getInstance(project).gameBase
         if (configured != null) {
-            val root = project.guessProjectDir()
-            val path = root?.toNioPath()?.resolve(configured) ?: Path.of(configured)
+            val root = project.guessProjectDir()?.let { it.fileSystem.getNioPath(it) }
+            val path = root?.resolve(configured) ?: Path.of(configured)
             return LocalFileSystem.getInstance().findFileByNioFile(path)
         }
         return detectGameBases(project).firstOrNull()

@@ -2,6 +2,7 @@ package com.github.enerccio.renpy.index
 
 import com.github.enerccio.renpy.psi.RenpyDeclaration
 import com.intellij.openapi.project.Project
+import com.github.enerccio.renpy.decompile.RenpyDecompiledScripts
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.GlobalSearchScopesCore
 import com.intellij.psi.stubs.StringStubIndexExtension
@@ -44,13 +45,21 @@ object RenpyIndex {
      * Python's library root is the whole SDK, whose launcher and sample games define labels too.
      */
     fun scope(project: Project): GlobalSearchScope {
-        val project0 = GlobalSearchScope.projectScope(project)
-        val common = RenpySdkCommon.dir(project) ?: return project0
-        return project0.union(GlobalSearchScopesCore.directoryScope(project, common, true))
+        val game = gameScope(project)
+        val common = RenpySdkCommon.dir(project) ?: return game
+        return game.union(GlobalSearchScopesCore.directoryScope(project, common, true))
     }
 
-    /** Only the game's own files (for duplicate checks). */
-    fun gameScope(project: Project): GlobalSearchScope = GlobalSearchScope.projectScope(project)
+    /**
+     * Only the game's own files (for duplicate checks): the project's, and the scripts the game
+     * has only compiled, decompiled.
+     */
+    fun gameScope(project: Project): GlobalSearchScope {
+        val project0 = GlobalSearchScope.projectScope(project)
+        val decompiled = RenpyDecompiledScripts.getInstance(project).roots()
+        if (decompiled.isEmpty()) return project0
+        return project0.union(GlobalSearchScopesCore.directoriesScope(project, true, *decompiled.toTypedArray()))
+    }
 
     fun find(key: StubIndexKey<String, RenpyDeclaration>, name: String, project: Project,
              scope: GlobalSearchScope = scope(project)): Collection<RenpyDeclaration> =

@@ -1,5 +1,6 @@
 package com.github.enerccio.renpy.debug
 
+import com.github.enerccio.renpy.decompile.RenpyDecompiledScripts
 import com.github.enerccio.renpy.project.RenpyProjectSettings
 import com.github.enerccio.renpy.project.RenpyProjectUtil
 import com.github.enerccio.renpy.run.RenpyCommand
@@ -64,7 +65,7 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
         return XDebuggerManager.getInstance(environment.project).newSessionBuilder(object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess =
                 PyDebugProcess(session, server, result.executionConsole, result.processHandler, false).apply {
-                    positionConverter = RenpyPositionConverter(base, sdkHome)
+                    positionConverter = RenpyPositionConverter(base, sdkHome, RenpyDecompiledScripts.getInstance(environment.project))
                 }
         }).environment(environment).startSession().runContentDescriptor
     }
@@ -96,7 +97,7 @@ class RenpyDebugRunner : GenericProgramRunner<RunnerSettings>() {
         return XDebuggerManager.getInstance(environment.project).newSessionBuilder(object : XDebugProcessStarter() {
             override fun start(session: XDebugSession): XDebugProcess =
                 RenpyRemoteDebugProcess(session, server, result.executionConsole, result.processHandler, env, configuration.startLauncher).apply {
-                    if (base != null) positionConverter = RenpyPositionConverter(base, sdkHome)
+                    if (base != null) positionConverter = RenpyPositionConverter(base, sdkHome, RenpyDecompiledScripts.getInstance(environment.project))
                 }
         }).environment(environment).startSession().runContentDescriptor
     }

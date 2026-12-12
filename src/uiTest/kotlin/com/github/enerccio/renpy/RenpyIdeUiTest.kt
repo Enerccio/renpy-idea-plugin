@@ -1059,6 +1059,150 @@ class RenpyIdeUiTest {
         """.trimIndent(),
     )
 
+    /**
+     * A script the game has only compiled: the IDE shows it decompiled, read-only, and the debugger
+     * stops at breakpoints set in that copy and steps through it.
+     */
+    @Test
+    fun tw_debuggerStepsThroughADecompiledScript() {
+        stopDebugSessions()
+        val game = projectDir!!.resolve("game")
+        val source = game.resolve("zz_compiled.rpy")
+        val compiled = game.resolve("zz_compiled.rpyc")
+        Files.writeString(
+            source,
+            """
+            init python:
+                def zz_compiled_f():
+                    zz_x = 41
+                    return zz_x + 1
+
+            label zz_compiled:
+                ${'$'} zz_compiled_value = zz_compiled_f()
+                "Compiled only: [zz_compiled_value]"
+                return
+            """.trimIndent() + "\n",
+        )
+        try {
+            // Ren'Py compiles it; then only the .rpyc is left.
+            val os = System.getProperty("os.name")
+            val platform = when {
+                os.startsWith("Windows") -> "py3-windows-x86_64"
+                os.startsWith("Mac") -> "py3-mac-universal"
+                System.getProperty("os.arch") == "aarch64" -> "py3-linux-aarch64"
+                else -> "py3-linux-x86_64"
+            }
+            val launcher = sdkHome!!.resolve("lib").resolve(platform).resolve(if (os.startsWith("Windows")) "renpy.exe" else "renpy")
+            val compile = ProcessBuilder(launcher.toString(), projectDir.toString(), "compile").redirectErrorStream(true).start()
+            val compileOutput = compile.inputStream.bufferedReader().readText()
+            assertEquals(compileOutput, 0, compile.waitFor())
+            assertTrue(compileOutput, Files.isRegularFile(compiled))
+            Files.delete(source)
+            js("""var g = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${game.js()}"); com.intellij.openapi.vfs.VfsUtil.markDirty(true, false, g); g.refresh(false, true); "ok";""")
+
+            val copy = waitFor("decompiled zz_compiled.rpy", 120_000) {
+                js(
+                    """
+                    var d = project.getService(K("com.github.enerccio.renpy.decompile.RenpyDecompiledScripts"));
+                    var f = d.decompiledFor("${game.js()}/zz_compiled.rpy");
+                    f == null ? "" : String(f.toString()).replace(/\\/g, "/");
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+            println("decompiled copy: $copy")
+            val lines = Files.readAllLines(Path.of(copy))
+            assertEquals("label zz_compiled:", lines[5].trim())
+            assertEquals("zz_x = 41", lines[2].trim())
+            assertFalse(Files.isWritable(Path.of(copy)))
+
+            // A Python breakpoint and a statement breakpoint in the copy; warp to the label.
+            js(
+                """
+                var util = com.intellij.xdebugger.XDebuggerUtil.getInstance();
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                var copy = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("$copy");
+                app.runWriteAction(new java.lang.Runnable({ run: function () {
+                    var all = bm.getAllBreakpoints();
+                    for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                    bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyPythonBreakpointType")), copy.getUrl(), 6, null);
+                    bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyPythonBreakpointType")), copy.getUrl(), 2, null);
+                    bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyStatementBreakpointType")), copy.getUrl(), 7, null);
+                } }));
+                var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
+                var rm = com.intellij.execution.RunManager.getInstance(project);
+                var settings = rm.createConfiguration("UI test: decompiled", type.getFactory());
+                settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
+                settings.getConfiguration().setWarp("game/zz_compiled.rpy:7");
+                rm.addConfiguration(settings);
+                com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            val where = """
+                var s = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession();
+                var pos = s == null ? null : s.getCurrentPosition();
+                (s != null && s.isSuspended() && pos != null) ? (String(pos.getFile().getPath()) + ":" + (pos.getLine() + 1)) : "";
+            """.trimIndent()
+            val first = waitFor("Python breakpoint in the decompiled script", 180_000) { js(where).takeIf { it.isNotEmpty() } }
+            assertEquals("$copy:7", first)
+
+            // Into the function, defined in the copy. Under warp Ren'Py runs that `$` line twice,
+            // so the breakpoint on it can stop again first (as it does with the source).
+            var inside = first
+            for (i in 0 until 3) {
+                if (inside != "$copy:7") break
+                js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
+                Thread.sleep(1500)
+                inside = waitFor("next stop", 60_000) { js(where).takeIf { it.isNotEmpty() } }
+            }
+            assertEquals("$copy:3", inside)
+            // Stepping over goes to the function's next line, in the copy.
+            js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stepOver(false); "ok";""", edt = true)
+            val stepped = waitFor("step over in zz_compiled_f", 60_000) { js(where).takeIf { it.isNotEmpty() && it != inside } }
+            assertEquals("$copy:4", stepped)
+
+            js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
+            val second = waitFor("statement breakpoint in the decompiled script", 120_000) {
+                js(where).takeIf { it.isNotEmpty() && it != stepped && it != inside && it != first }
+            }
+            assertEquals("$copy:8", second)
+            val value = js(
+                """
+                var p2 = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().getDebugProcess();
+                String(p2.evaluate("zz_compiled_value", false, false).getValue());
+                """.trimIndent(),
+            )
+            assertEquals("42", value)
+            js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stop(); "ok";""", edt = true)
+            waitFor("game process gone", 30_000) { gameProcesses().isEmpty().takeIf { it } }
+        } finally {
+            stopDebugSessions()
+            Files.deleteIfExists(source)
+            Files.deleteIfExists(compiled)
+            js("""var g = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${game.js()}"); com.intellij.openapi.vfs.VfsUtil.markDirty(true, false, g); g.refresh(false, true); "ok";""")
+            js(
+                """
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                app.runWriteAction(new java.lang.Runnable({ run: function () {
+                    var all = bm.getAllBreakpoints();
+                    for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                } }));
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            waitFor("decompiled copy removed", 60_000) {
+                js(
+                    """
+                    var d = project.getService(K("com.github.enerccio.renpy.decompile.RenpyDecompiledScripts"));
+                    d.decompiledFor("${game.js()}/zz_compiled.rpy") == null ? "gone" : "";
+                    """.trimIndent(),
+                ).takeIf { it == "gone" }
+            }
+        }
+    }
+
     private fun closeProject(basePath: String) {
         js(
             """
@@ -1213,6 +1357,22 @@ class RenpyIdeUiTest {
             (s != null && s.isSuspended() && pos != null) ? (pos.getFile().getName() + ":" + (pos.getLine() + 1)) : "";
             """.trimIndent(),
         ).takeIf { it.isNotEmpty() }
+    }
+
+    /** Stops every debug session (a failed test can leave one suspended) and waits for the games to end. */
+    private fun stopDebugSessions() {
+        js(
+            """
+            var ss = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getDebugSessions();
+            for (var i = 0; i < ss.length; i++) ss[i].stop();
+            "ok";
+            """.trimIndent(),
+            edt = true,
+        )
+        waitFor("debug sessions stopped", 30_000) {
+            js("""String(com.intellij.xdebugger.XDebuggerManager.getInstance(project).getDebugSessions().length);""").takeIf { it == "0" }
+        }
+        waitFor("game process gone", 30_000) { gameProcesses().isEmpty().takeIf { it } }
     }
 
     /** Presses Stop on everything (destroyProcess, as the Stop button does) and checks the game is gone. */
