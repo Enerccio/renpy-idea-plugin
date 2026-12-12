@@ -292,7 +292,27 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
         }
     }
 
+    /** False once SDL's offscreen driver failed to start a preview (no EGL): a window is used then. */
+    @Volatile private var offscreen = com.intellij.openapi.util.SystemInfo.isLinux
+
+    /**
+     * Starts the preview process. On Linux it renders with SDL's offscreen driver: no window shows
+     * (macOS has SDL_MAC_BACKGROUND_APP for that) and no display is needed. Where that cannot start,
+     * it starts again with a window, and keeps to that.
+     */
     private fun start(base: Path, device: Device): Server {
+        if (offscreen) {
+            try {
+                return start(base, device, true)
+            } catch (e: IOException) {
+                LOG.warn("The screen preview could not start without a window; it uses one from now on: ${e.message}")
+                offscreen = false
+            }
+        }
+        return start(base, device, false)
+    }
+
+    private fun start(base: Path, device: Device, offscreen: Boolean): Server {
         val sdk = RenpyProjectSettings.getInstance(project).sdk ?: throw IOException("No Ren'Py SDK is set for this project.")
         if (!sdk.isValid) throw IOException("The Ren'Py SDK at ${sdk.homePath} is not usable.")
         val hook = ensureHook()
@@ -311,6 +331,7 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             .withEnvironment("SDL_AUDIODRIVER", "dummy")
             .withEnvironment("PYTHONUNBUFFERED", "1")
             .apply { if (device.variant != null) withEnvironment("RENPY_VARIANT", device.variant) }
+            .apply { if (offscreen) withEnvironment("SDL_VIDEODRIVER", "offscreen") }
         val process = cmd.toProcessBuilder()
             .redirectErrorStream(true)
             .redirectOutput(output.toFile())

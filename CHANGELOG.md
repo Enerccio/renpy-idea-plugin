@@ -25,6 +25,8 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   or iOS phone or tablet or a television (Ren'Py's screen variants, `variant "touch"` screens and
   the GUI's small-screen settings) and in any of the game's translations. If the caret's screen is
   defined for another variant, the status line says which device shows it.
+- On Linux the screen preview no longer opens a game window on the desktop: it renders offscreen,
+  needs no display, and falls back to a window only where that cannot start.
 - The screen preview runs the game's `default` statements, so screens that use defaulted variables
   (like the quick menu) render.
 

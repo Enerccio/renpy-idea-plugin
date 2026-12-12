@@ -36,6 +36,26 @@ init -1500 python:
         import traceback
 
         renpy.game.contexts = [renpy.execution.Context(True)]
+        if os.environ.get("SDL_VIDEODRIVER") == "offscreen":
+            # No window (Linux): SDL's offscreen "screen" is 1024x768, and Ren'Py would shrink its
+            # window to fit it. Report a screen the game's size fits in, so it renders at full size.
+            import renpy.pygame as rpg
+            w = renpy.config.screen_width + 200
+            h = renpy.config.screen_height + 200
+            bounds = rpg.display.get_display_bounds
+            # One rectangle per display.
+            rpg.display.get_display_bounds = lambda: tuple((x, y, max(bw, w), max(bh, h)) for (x, y, bw, bh) in bounds())
+            # And the cached display info, which Ren'Py also sizes the window by.
+            info = renpy.display.get_info()
+
+            class Info(object):
+                def __getattr__(self, name):
+                    return getattr(info, name)
+
+            big = Info()
+            big.current_w = max(info.current_w, w)
+            big.current_h = max(info.current_h, h)
+            renpy.display.info = big
         renpy.display.interface.start()
         # What the first interaction would do: the game's (deferred) styles and its language.
         renpy.translation.change_language(renpy.game.preferences.language, force=True)

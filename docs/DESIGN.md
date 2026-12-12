@@ -341,6 +341,25 @@ statement's properties as a table (`RenpyScreenStructure`).
   on a phone, French pixels differ and English returns exactly) and the UI test
   `tud_screenDesignerDevicesAndLanguages`.
 
+### 4.17 Screen preview on Linux: no window (v0.13)
+
+On macOS `SDL_MAC_BACKGROUND_APP` keeps the preview's Ren'Py from showing a window or taking the
+focus. Linux has no such hint: there the preview opened a visible window of the game's size on the
+desktop (checked under X11, which KDE's Wayland session also gives SDL through XWayland).
+
+- On Linux the preview runs with `SDL_VIDEODRIVER=offscreen`: SDL renders through EGL without
+  any window, and needs no display at all (so the preview also works over SSH and in CI).
+- SDL's offscreen "screen" is 1024x768, and Ren'Py fits its window inside the screen, so it
+  rendered at 922x518. The hook, under that driver only, reports a screen the game fits in
+  before the display starts (`renpy.pygame.display.get_display_bounds` and the cached
+  `renpy.display.info`), so it renders at the game's size.
+- Where the offscreen driver cannot start (no EGL), the service starts the preview again with a
+  window, logs it, and keeps to that for the session.
+- Checked in the Kubuntu VM (arm64, Mesa virgl): the designer's unit tests pass with no `DISPLAY`;
+  its UI tests pass under Xvfb while a watcher (`xwininfo`, checked to see a windowed preview)
+  sees no game window.
+- Windows: not checked yet; SDL's offscreen driver needs EGL, which Windows usually lacks.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model
