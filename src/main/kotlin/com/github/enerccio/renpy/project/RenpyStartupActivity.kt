@@ -17,20 +17,18 @@ import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.workspaceModel.ide.JpsProjectLoadingManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 
 /** On open: exclude Ren'Py's generated folders and offer to bind the project to an SDK. */
 class RenpyStartupActivity : ProjectActivity {
     override suspend fun execute(project: Project) {
-        // Changes to the project model made before the project files are loaded (the model can
-        // start from a cache) are replaced when they load, so wait for that first.
-        suspendCancellableCoroutine { cont ->
-            JpsProjectLoadingManager.getInstance(project).jpsProjectLoaded { cont.resume(Unit) }
-        }
+        // Changes to the project model made before it is reloaded from the project files are
+        // lost, so the work waits for the project to be configured; see RenpyProjectConfigured.
+        RenpyProjectConfigured.getInstance(project).whenConfigured("set up the Ren'Py project") { configured(project) }
+    }
+
+    private suspend fun configured(project: Project) {
         val base = readAction { RenpyProjectUtil.gameBase(project) } ?: return
         withContext(Dispatchers.EDT) { excludeGeneratedFolders(project, base) }
         com.github.enerccio.renpy.inspection.RenpyLintService.getInstance(project).request()

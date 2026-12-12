@@ -15,6 +15,8 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
 - Code | Normalize Ren'Py Indentation: four spaces a block, without changing how Ren'Py reads the script.
 - "Ren'Py Assets" tool window: the game's images with thumbnails, and its sounds with the `audio.`
   names Ren'Py gives them; navigation and copying of `show` and `play` statements.
+- No internal PyCharm API: the project setup waits for the project to be configured with the
+  public `Observation.awaitConfiguration`. Tested on Linux arm64 as well as macOS.
 
 ## 0.10.0
 

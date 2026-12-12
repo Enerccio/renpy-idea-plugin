@@ -11,7 +11,10 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
-import com.intellij.workspaceModel.ide.JpsProjectLoadingManager
+import com.github.enerccio.renpy.project.RenpyProjectConfigured
+import com.intellij.openapi.application.EDT
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The part of creating a game that needs the opened project: the bundled Python as interpreter,
@@ -21,8 +24,8 @@ import com.intellij.workspaceModel.ide.JpsProjectLoadingManager
  */
 object RenpyNewProjectSetup {
     fun scheduleWhenLoaded(project: Project) {
-        JpsProjectLoadingManager.getInstance(project).jpsProjectLoaded {
-            ApplicationManager.getApplication().invokeLater({ finish(project) }, project.disposed)
+        RenpyProjectConfigured.getInstance(project).whenConfigured("finish the new Ren'Py game") {
+            withContext(Dispatchers.EDT) { finish(project) }
         }
     }
 

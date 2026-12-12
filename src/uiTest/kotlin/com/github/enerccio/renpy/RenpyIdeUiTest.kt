@@ -1008,6 +1008,155 @@ class RenpyIdeUiTest {
         println("assets picture: $shot")
     }
 
+    /**
+     * The plugin's setup of a project (excluded folders, the bundled Python, a Run configuration) is
+     * made once the project is configured, after PyCharm reloads the project model from `.idea`.
+     * Reports what a project has, as `key=value` pairs.
+     */
+    private fun projectSetup(basePath: String): String = js(
+        """
+        var ps = com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects();
+        var p = null;
+        for (var i = 0; i < ps.length; i++) if (String(ps[i].getBasePath()) == "$basePath") p = ps[i];
+        if (p == null || !p.isInitialized()) "";
+        else {
+            var excluded = [];
+            var modules = com.intellij.openapi.module.ModuleManager.getInstance(p).getModules();
+            for (var m = 0; m < modules.length; m++) {
+                var entries = com.intellij.openapi.roots.ModuleRootManager.getInstance(modules[m]).getContentEntries();
+                for (var e = 0; e < entries.length; e++) {
+                    var urls = entries[e].getExcludeFolderUrls();
+                    for (var u = 0; u < urls.size(); u++) excluded.push(String(urls.get(u)).replace("file://$basePath/", ""));
+                }
+            }
+            excluded.sort();
+            var sdk = com.intellij.openapi.roots.ProjectRootManager.getInstance(p).getProjectSdk();
+            var runs = com.intellij.execution.RunManager.getInstance(p).getAllSettings();
+            var names = [];
+            for (var r = 0; r < runs.size(); r++) names.push(String(runs.get(r).getName()));
+            var open = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(p).getOpenFiles();
+            var files = [];
+            for (var f = 0; f < open.length; f++) files.push(String(open[f].getName()));
+            var settings = p.getService(K("com.github.enerccio.renpy.project.RenpyProjectSettings"));
+            "excluded=" + excluded.join(",") + ";python=" + (sdk == null ? "none" : String(sdk.getHomePath()).indexOf("$sdkHome") == 0 ? "bundled" : String(sdk.getHomePath()))
+                + ";runs=" + names.join(",") + ";open=" + files.join(",") + ";pending=" + settings.getPendingNewProjectSetup();
+        }
+        """.trimIndent(),
+    )
+
+    private fun closeProject(basePath: String) {
+        js(
+            """
+            var ps = com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects();
+            for (var i = 0; i < ps.length; i++) if (String(ps[i].getBasePath()) == "$basePath") {
+                var p = ps[i];
+                app.invokeLater(new java.lang.Runnable({ run: function () {
+                    com.intellij.openapi.project.ex.ProjectManagerEx.getInstanceEx().closeAndDispose(p);
+                } }), com.intellij.openapi.application.ModalityState.nonModal());
+            }
+            "";
+            """.trimIndent(),
+        )
+        waitFor("project closed", 60_000) { projectSetup(basePath).takeIf { it.isEmpty() } }
+    }
+
+    /** File | New Project | Ren'Py game: the new game ends up with its interpreter, Run configuration and exclusions. */
+    @Test
+    fun tx_newProjectIsSetUpOnceConfigured() {
+        val dir = Files.createTempDirectory("renpy-new").resolve("New Game")
+        val base = dir.toString()
+        try {
+            js(
+                """
+                var list = com.intellij.openapi.extensions.ExtensionPointName.create("com.intellij.directoryProjectGenerator").getExtensionList();
+                var gen = null;
+                for (var i = 0; i < list.size(); i++) if (String(list.get(i).getName()) == "Ren'Py game") gen = list.get(i);
+                // Another project is open: open the new one in its own window without asking.
+                var general = com.intellij.ide.GeneralSettings.getInstance();
+                java.lang.System.setProperty("renpy.ui.confirmOpen", String(general.getConfirmOpenNewProject()));
+                general.setConfirmOpenNewProject(com.intellij.ide.GeneralSettings.OPEN_PROJECT_NEW_WINDOW);
+                app.invokeLater(new java.lang.Runnable({ run: function () {
+                    var peer = gen.createPeer();
+                    peer.getComponent();
+                    // As the New Project dialog's Create button does: inside an action.
+                    var section = com.intellij.util.SlowOperations.startSection(com.intellij.util.SlowOperations.ACTION_PERFORM);
+                    try {
+                        com.intellij.ide.util.projectWizard.AbstractNewProjectStep.doGenerateProject(null, "$base", gen, peer.getSettings());
+                    } finally {
+                        section.finish();
+                    }
+                } }), com.intellij.openapi.application.ModalityState.nonModal());
+                "";
+                """.trimIndent(),
+            )
+            val setup = try {
+                waitFor("new project set up", 300_000) {
+                    projectSetup(base).takeIf { it.contains("pending=false") && it.contains("python=bundled") }
+                }
+            } catch (e: AssertionError) {
+                println("new project, not set up: " + projectSetup(base))
+                throw e
+            }
+            println("new project: $setup")
+            Thread.sleep(15_000)
+            val later = projectSetup(base)
+            println("new project, 15 s later: $later")
+            assertEquals(setup, later)
+            assertTrue(later, later.contains("excluded=game/cache,game/saves,game/tl/None;"))
+            assertTrue(later, later.contains("runs=Run game;") && later.contains("open=script.rpy"))
+        } finally {
+            closeProject(base)
+            js(
+                """
+                var was = java.lang.System.getProperty("renpy.ui.confirmOpen");
+                if (was != null) com.intellij.ide.GeneralSettings.getInstance().setConfirmOpenNewProject(java.lang.Integer.parseInt(was));
+                "";
+                """.trimIndent(),
+            )
+            dir.parent.toFile().deleteRecursively()
+        }
+    }
+
+    /** Reopened from the cached project model, the game gets back an exclusion missing from its project files. */
+    @Test
+    fun ty_reopenedProjectKeepsItsSetup() {
+        val base = projectDir!!.toRealPath().toString()
+        js(
+            """
+            var module = com.intellij.openapi.module.ModuleManager.getInstance(project).getModules()[0];
+            app.invokeLater(new java.lang.Runnable({ run: function () {
+                com.intellij.openapi.roots.ModuleRootModificationUtil.updateModel(module, new com.intellij.util.Consumer({ consume: function (model) {
+                    var entries = model.getContentEntries();
+                    for (var e = 0; e < entries.length; e++) {
+                        var folders = entries[e].getExcludeFolders();
+                        for (var f = 0; f < folders.length; f++) if (String(folders[f].getUrl()).endsWith("/game/cache")) entries[e].removeExcludeFolder(folders[f]);
+                    }
+                } }));
+            } }), com.intellij.openapi.application.ModalityState.nonModal());
+            "";
+            """.trimIndent(),
+        )
+        waitFor("exclusion removed", 30_000) { projectSetup(base).takeIf { it.isNotEmpty() && !it.contains("game/cache") } }
+        closeProject(base)
+        val iml = Files.list(projectDir.resolve(".idea")).use { files -> files.filter { it.toString().endsWith(".iml") }.toList() }
+        assertTrue("saved without the exclusion: $iml", iml.isNotEmpty() && iml.none { Files.readString(it).contains("game/cache") })
+
+        js(
+            """
+            app.invokeLater(new java.lang.Runnable({ run: function () {
+                com.intellij.ide.impl.ProjectUtil.openOrImport(java.nio.file.Path.of("$base"), null, true);
+            } }), com.intellij.openapi.application.ModalityState.nonModal());
+            "";
+            """.trimIndent(),
+        )
+        val setup = waitFor("reopened project set up", 300_000) { projectSetup(base).takeIf { it.contains("game/cache") } }
+        println("reopened: $setup")
+        Thread.sleep(15_000)
+        val later = projectSetup(base)
+        println("reopened, 15 s later: $later")
+        assertTrue(later, later.contains("excluded=game/cache,game/saves,game/tl/None;"))
+    }
+
     @Test
     fun tz_newProjectWizardMakesAGame() {
         val dir = Files.createTempDirectory("renpy-wizard").resolve("Wizard Game")

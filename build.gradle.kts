@@ -95,11 +95,10 @@ intellijPlatform {
         ides {
             if (platformLocalPath != null) local(file(platformLocalPath)) else recommended()
         }
-        // Internal API is reported but does not fail the build: the startup activity and the new
-        // project setup still wait for the project model with JpsProjectLoadingManager, which has
-        // no public equivalent yet (see docs/DESIGN.md, Release).
+        // Deprecated and experimental API is reported without failing the build; internal API fails it.
         failureLevel = listOf(
             VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+            VerifyPluginTask.FailureLevel.INTERNAL_API_USAGES,
             VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
             VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
             VerifyPluginTask.FailureLevel.OVERRIDE_ONLY_API_USAGES,
