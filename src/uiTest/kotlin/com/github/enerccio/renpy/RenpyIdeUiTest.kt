@@ -1063,6 +1063,108 @@ class RenpyIdeUiTest {
     )
 
     /**
+     * The screen designer: `screens.rpy` opens with a Design view that shows the screen at the
+     * caret as Ren'Py renders it; clicking a widget puts the caret on its line, and an edit that is
+     * not saved is drawn.
+     */
+    @Test
+    fun tu_screenDesignerShowsTheScreenAtTheCaret() {
+        val screens = projectDir!!.resolve("game/screens.rpy")
+        val original = Files.readString(screens)
+        val lines = original.lines()
+        val header = lines.indexOfFirst { it.startsWith("screen main_menu") }
+        val start = lines.indexOfFirst { it.trim().startsWith("textbutton _(\"Start\")") }
+        assertTrue(header >= 0 && start >= 0)
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed.getPreviewEditor();
+        """.trimIndent()
+        try {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${screens.js()}");
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.openFile(vf, true);
+                var ed = fem.getSelectedEditor(vf);
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition($header, 0));
+                String(ed.getClass().getSimpleName());
+                """.trimIndent(),
+                edt = true,
+            ).let { assertEquals("TextEditorWithPreview", it) }
+
+            val rendered = waitFor("main_menu rendered", 180_000) {
+                js(
+                    """
+                    $designer
+                    var r = d.getLastResult();
+                    (r != null && String(d.getScreen()) == "main_menu") ? String(r.getClass().getSimpleName()) + (r.getBoxes ? "" : ": " + r.getMessage()) : "";
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+            assertEquals("Rendered", rendered)
+
+            // A click on the Start button (drawn by `use navigation`) puts the caret on its line.
+            val clicked = js(
+                """
+                $designer
+                var boxes = d.getLastResult().getBoxes();
+                var target = null;
+                for (var i = 0; i < boxes.size(); i++) if (boxes.get(i).getLine() == ${start + 1} && boxes.get(i).getFile() == "game/screens.rpy") target = boxes.get(i);
+                var p = d.pointOf(target);
+                var c = d.getCanvasComponent();
+                c.dispatchEvent(new java.awt.event.MouseEvent(c, java.awt.event.MouseEvent.MOUSE_CLICKED, java.lang.System.currentTimeMillis(), 0, p.x, p.y, 1, false));
+                String(ed.getEditor().getCaretModel().getLogicalPosition().line) + " " + String(d.getScreen()) + " " + d.boxesAtCaret().size();
+                """.trimIndent(),
+                edt = true,
+            )
+            assertEquals("$start main_menu 1", clicked)
+
+            // A line added in the editor, not saved, is drawn with its line.
+            js(
+                """
+                $designer
+                var doc = ed.getEditor().getDocument();
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project, new java.lang.Runnable({ run: function () {
+                        doc.insertString(doc.getLineEndOffset($header), "\n    text \"Designer probe\" xalign 0.5 yalign 0.1");
+                    } }));
+                    ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(${header + 1}, 4));
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+            val probe = waitFor("the new line drawn", 60_000) {
+                js(
+                    """
+                    $designer
+                    var r = d.getLastResult();
+                    var n = 0;
+                    if (r != null && r.getBoxes) { var b = r.getBoxes(); for (var i = 0; i < b.size(); i++) if (b.get(i).getLine() == ${header + 2} && b.get(i).getKind() == "Text") n++; }
+                    n > 0 ? String(d.boxesAtCaret().size()) : "";
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+            assertEquals("1", probe)
+        } finally {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
+                // The edit was never saved: the file on disk is the original; drop the edit.
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf);
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().reloadFromDisk(doc);
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+            assertEquals(original, Files.readString(screens))
+        }
+    }
+
+    /**
      * The SDK's standard library is compiled only; with CPython's sources installed the debugger
      * steps from a game script into `json.dumps` and stops at a breakpoint set in `json/encoder.py`.
      */

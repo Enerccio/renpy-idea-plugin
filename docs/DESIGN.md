@@ -220,6 +220,43 @@ relative names (`lib/python3.12/json/__init__.py`), so pydevd reports those fram
   test `tv_debuggerStepsIntoTheStandardLibrary` (Step Into `json.dumps` from a game script, a
   breakpoint in `json/encoder.py`).
 
+### 4.13 Screen designer, phase 1: preview (v0.13)
+
+A script that defines screens (`screen name` on some line) opens in a `TextEditorWithPreview`
+(`RenpyScreenDesignerProvider`): the editor alone at first, "Design" or split from the editor's
+toolbar. The Design view (`RenpyScreenDesigner`) shows the screen the caret is in, as the project's
+Ren'Py renders it; the code stays the only source of truth.
+
+- **Rendering** (`RenpyScreenPreview`, one process per game folder): the SDK's launcher runs the
+  game with the command `ide_screen_preview`, which `zz_ide_screen_preview.rpy` adds (written to
+  `<system>/renpy-support/designer/hook/`, on the search path through `RENPY_SEARCHPATH`). It loads
+  the game as Ren'Py does; then, as the first interaction would, starts the display, applies the
+  deferred `style` statements and the language (`change_language`), and prepares the screens.
+  `SDL_MAC_BACKGROUND_APP=1` keeps it out of the way (no window in front, no focus);
+  `--savedir` and `RENPY_LOG_BASE` keep its saves, persistent data and logs in the system folder.
+  It answers JSON lines on a loopback socket: `screens` (name, file, line, parameters) and `render`.
+- **Render**: a `ScreenDisplayable` of the screen with the arguments (Python keyword arguments;
+  parameters left out get samples: `who`, `what`, `items` = `_ide_menu_items(...)`, `message`, …;
+  `say` gets the default character's widget properties, as a character passes them), rendered
+  with Ren'Py's renderer and returned as the surface's raw pixels (a full-screen PNG takes
+  seconds to encode) plus every widget's box from the render tree with its `_location`, the
+  `(file, line)` that SL2 puts on each displayable it creates.
+- **Unsaved edits**: each render sends the editor's text; the hook parses it (`renpy.parser.parse`),
+  defines its screens again, drops their entries in the SL2 analysis cache (keyed by name and
+  location, so an edit below the `screen` line would otherwise reuse the old analysis), and
+  analyzes and prepares only those. A render then takes 50–350 ms. Other changes on disk
+  (scripts, images, fonts) start the process again on the next render (2–4 s).
+- **View**: hover outlines the widget under the mouse (tooltip: statement and line); a click puts
+  the caret on the widget's line (or opens another file's); the widgets of the caret's line are
+  highlighted. The view follows the caret to another screen only when the caret's line is not
+  drawn by the screen shown (a click on a `use`d screen's widget keeps the screen). Errors show
+  below the image with a link to their line.
+- **Gotchas found**: in the store `renpy` is the scripting API and `list` is Ren'Py's revertable
+  list (compare node types by name); `renpy.pygame` has no `tostring` (use `get_buffer()`).
+- Tested: `RenpyScreenPreviewTest` (The Question: screens and parameters, the Start button's line,
+  samples for `say`, unsaved edits, parse and runtime errors, a restart after a file changes,
+  which files get the designer) and the UI test `tu_screenDesignerShowsTheScreenAtTheCaret`.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

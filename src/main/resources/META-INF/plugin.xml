@@ -30,6 +30,8 @@
           with the store's variables at each stop. Nothing is added to the game.</li>
       <li>New Project: a Ren'Py game made by the selected SDK's own template, with resolution and colours</li>
       <li>Ren'Py Debug Server: debug games started from the Ren'Py launcher, a terminal or a build</li>
+      <li>Screen designer: a Design view of the screen at the caret, rendered by the project's Ren'Py;
+          click a widget to go to its line, edits show without saving</li>
       <li>Step into the Python standard library: CPython's sources of the SDK's Python, checked against the modules the SDK runs</li>
       <li>Distribute: build the game's packages from a run configuration</li>
       <li>Translations: dialogue and its translate blocks, and menu choices and _() strings and their
@@ -71,6 +73,7 @@
         <additionalLibraryRootsProvider implementation="com.github.enerccio.renpy.index.RenpySdkLibraryProvider"/>
         <editorNotificationProvider implementation="com.github.enerccio.renpy.decompile.RenpyDecompiledNotificationProvider"/>
         <fileEditorProvider implementation="com.github.enerccio.renpy.decompile.RenpyCompiledEditorProvider"/>
+        <fileEditorProvider implementation="com.github.enerccio.renpy.designer.RenpyScreenDesignerProvider"/>
         <localInspection language="RenPy" shortName="RenpyUndefinedReference" groupName="Ren'Py"
                          displayName="Undefined label, screen, image or name" enabledByDefault="true" level="WARNING"
                          implementationClass="com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection"/>
@@ -170,6 +173,8 @@
     </actions>
     <projectListeners>
         <listener class="com.github.enerccio.renpy.decompile.RenpyDecompiledFilesListener"
+                  topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+        <listener class="com.github.enerccio.renpy.designer.RenpyScreenPreviewFilesListener"
                   topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
         <listener class="com.github.enerccio.renpy.inspection.RenpyLintFileListener"
                   topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>

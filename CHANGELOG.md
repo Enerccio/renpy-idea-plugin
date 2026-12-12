@@ -3,6 +3,14 @@
 All notable changes to the Ren'Py Support plugin. Every feature that mirrors a Ren'Py behaviour is
 tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
 
+## 0.13.0
+
+- Screen designer, first part: a script that defines screens has a Design view (beside or instead
+  of the editor) showing the screen at the caret exactly as the project's Ren'Py renders it, with
+  the game's styles, images and `gui` settings. Clicking a widget goes to the line that made it;
+  the widgets of the caret's line are highlighted; edits show without saving. Screens that take
+  parameters get sample values (editable). Ren'Py runs in the background, with no window.
+
 ## 0.12.0
 
 - Scripts a game has only compiled (`.rpyc`, `.rpymc`, also inside `.rpa` archives) are

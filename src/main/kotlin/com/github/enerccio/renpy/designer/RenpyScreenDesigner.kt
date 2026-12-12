@@ -1,0 +1,413 @@
+package com.github.enerccio.renpy.designer
+
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.editor.LogicalPosition
+import com.intellij.openapi.editor.ScrollType
+import com.intellij.openapi.editor.event.CaretEvent
+import com.intellij.openapi.editor.event.CaretListener
+import com.intellij.openapi.editor.event.DocumentEvent
+import com.intellij.openapi.editor.event.DocumentListener
+import com.intellij.openapi.fileEditor.FileEditor
+import com.intellij.openapi.fileEditor.FileEditorState
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.util.UserDataHolderBase
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.ui.JBColor
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextField
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.BasicStroke
+import java.awt.BorderLayout
+import java.awt.Color
+import java.awt.Cursor
+import java.awt.FlowLayout
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.event.HierarchyEvent
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
+import java.beans.PropertyChangeListener
+import java.nio.file.Path
+import javax.swing.DefaultComboBoxModel
+import javax.swing.JButton
+import javax.swing.JComponent
+import javax.swing.JPanel
+import javax.swing.event.DocumentEvent as SwingDocumentEvent
+import javax.swing.event.DocumentListener as SwingDocumentListener
+
+/**
+ * The "Design" side of a script that defines screens: the screen at the caret as the project's
+ * Ren'Py renders it. Clicking a widget puts the caret on the line that made it; the widgets of the
+ * caret's line are highlighted. Edits show without saving (the file's screens are defined again
+ * from the editor's text).
+ */
+class RenpyScreenDesigner(
+    private val project: Project,
+    private val file: VirtualFile,
+    private val textEditor: TextEditor,
+    private val base: Path,
+) : UserDataHolderBase(), FileEditor {
+
+    /** The file's name as Ren'Py knows it, relative to the base folder: `game/screens.rpy`. */
+    private val relative: String = base.relativize(Path.of(file.path)).toString().replace('\\', '/')
+
+    private val preview = RenpyScreenPreview.getInstance(project)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val requests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    private val screensModel = DefaultComboBoxModel<String>()
+    private val screenCombo = ComboBox(screensModel)
+    private val argsField = JBTextField(10)
+    private val canvas = Canvas()
+    private val status = JBLabel()
+    private var statusLine: Int? = null
+    private var statusFile: String? = null
+    private var updating = false
+
+    @Volatile var lastResult: RenpyScreenPreview.Result? = null
+        private set
+
+    /** The screen shown: the one at the caret, or the one picked. */
+    val screen: String? get() = screenCombo.selectedItem as String?
+
+    private val panel = JPanel(BorderLayout()).apply {
+        // Row one: the screen and Refresh; row two: the arguments, the whole width.
+        val bar = JPanel(java.awt.GridLayout(2, 1, 0, JBUI.scale(2)))
+        bar.border = JBUI.Borders.empty(2, 6)
+        bar.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                add(JBLabel("Screen:"))
+                add(screenCombo)
+                add(JButton(AllIcons.Actions.Refresh).apply {
+                    toolTipText = "Render again"
+                    addActionListener { request() }
+                })
+            }, BorderLayout.WEST)
+        })
+        bar.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            add(JBLabel("Arguments:"), BorderLayout.WEST)
+            add(argsField, BorderLayout.CENTER)
+        })
+        add(bar, BorderLayout.NORTH)
+        add(canvas, BorderLayout.CENTER)
+        status.border = JBUI.Borders.empty(2, 6)
+        status.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                val line = statusLine ?: return
+                navigate(statusFile ?: relative, line)
+            }
+        })
+        add(status, BorderLayout.SOUTH)
+    }
+
+    init {
+        argsField.emptyText.text = "Sample values"
+        refreshScreens()
+        selectScreenAtCaret()
+        screenCombo.addActionListener {
+            if (updating) return@addActionListener
+            screen?.let { setArgs(RenpyScreenSamples.get(project, it)) }
+            request()
+        }
+        argsField.document.addDocumentListener(object : SwingDocumentListener {
+            override fun insertUpdate(e: SwingDocumentEvent) = argsChanged()
+            override fun removeUpdate(e: SwingDocumentEvent) = argsChanged()
+            override fun changedUpdate(e: SwingDocumentEvent) = argsChanged()
+        })
+        textEditor.editor.document.addDocumentListener(object : DocumentListener {
+            override fun documentChanged(event: DocumentEvent) {
+                refreshScreens()
+                request()
+            }
+        }, this)
+        textEditor.editor.caretModel.addCaretListener(object : CaretListener {
+            override fun caretPositionChanged(event: CaretEvent) {
+                // A line the shown screen draws (also through `use`) keeps it; another screen's switches.
+                if (boxesAtCaret().isEmpty() && selectScreenAtCaret()) request() else canvas.repaint()
+            }
+        }, this)
+        panel.addHierarchyListener { e ->
+            if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && panel.isShowing) request()
+        }
+        preview.addListener(this) { request() }
+
+        @OptIn(FlowPreview::class)
+        scope.launch {
+            requests.debounce(250).collectLatest { render() }
+        }
+    }
+
+    /** Renders again (soon). */
+    fun request() {
+        requests.tryEmit(Unit)
+    }
+
+    private fun argsChanged() {
+        if (updating) return
+        screen?.let { RenpyScreenSamples.set(project, it, argsField.text) }
+        request()
+    }
+
+    private fun setArgs(text: String) {
+        updating = true
+        try {
+            argsField.text = text
+        } finally {
+            updating = false
+        }
+    }
+
+    private suspend fun render() {
+        val (name, args, text) = withContext(Dispatchers.EDT) {
+            if (!panel.isShowing) return@withContext Triple(null, "", "")
+            Triple(screen, argsField.text, textEditor.editor.document.text)
+        }
+        if (name == null) {
+            withContext(Dispatchers.EDT) { if (panel.isShowing) showStatus("This file defines no screen.", null) }
+            return
+        }
+        withContext(Dispatchers.EDT) { status.text = "Rendering $name…"; status.foreground = UIUtil.getContextHelpForeground() }
+        val result = preview.render(base, name, args, relative, text)
+        withContext(Dispatchers.EDT) { show(result) }
+    }
+
+    private fun show(result: RenpyScreenPreview.Result) {
+        lastResult = result
+        when (result) {
+            is RenpyScreenPreview.Rendered -> {
+                canvas.result = result
+                argsField.emptyText.text = result.samples.ifEmpty { "None needed" }.let { "Sample values: $it" }
+                status.foreground = UIUtil.getContextHelpForeground()
+                status.text = "${result.width}×${result.height}, rendered by Ren'Py in ${result.millis} ms"
+                statusLine = null
+            }
+            is RenpyScreenPreview.Failed -> showStatus(result.message, result.line, result.file)
+        }
+        canvas.repaint()
+    }
+
+    private fun showStatus(message: String, line: Int?, inFile: String? = null) {
+        statusLine = line
+        statusFile = inFile
+        val where = if (line != null) " <a href=''>(${inFile ?: relative}:$line)</a>" else ""
+        status.foreground = if (line != null || message.contains("rror")) JBColor.RED else UIUtil.getContextHelpForeground()
+        status.text = "<html>" + com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(message.lines().take(6).joinToString(" ")) + where + "</html>"
+        status.cursor = if (line != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
+    }
+
+    /** The screens this file defines, from its text: name to the line (1-based) of `screen`. */
+    private fun definedScreens(): List<Pair<String, Int>> =
+        SCREEN.findAll(textEditor.editor.document.charsSequence).map { m ->
+            m.groupValues[2] to textEditor.editor.document.getLineNumber(m.range.first) + 1
+        }.toList()
+
+    private fun refreshScreens() {
+        val names = definedScreens().map { it.first }.distinct()
+        val current = (0 until screensModel.size).map { screensModel.getElementAt(it) }
+        if (names == current) return
+        updating = true
+        try {
+            val selected = screen
+            screensModel.removeAllElements()
+            names.forEach { screensModel.addElement(it) }
+            screensModel.selectedItem = selected?.takeIf { it in names } ?: names.firstOrNull()
+        } finally {
+            updating = false
+        }
+    }
+
+    /** Shows the screen whose block the caret is in; true if that changed the screen. */
+    private fun selectScreenAtCaret(): Boolean {
+        val doc = textEditor.editor.document
+        val caretLine = textEditor.editor.caretModel.logicalPosition.line
+        val headers = definedScreens()
+        val header = headers.lastOrNull { it.second - 1 <= caretLine } ?: return false
+        val headerLine = header.second - 1
+        val indent = indentOf(doc.charsSequence.subSequence(doc.getLineStartOffset(headerLine), doc.getLineEndOffset(headerLine)))
+        for (l in headerLine + 1..caretLine) {
+            val text = doc.charsSequence.subSequence(doc.getLineStartOffset(l), doc.getLineEndOffset(l))
+            if (text.isBlank() || text.trimStart().startsWith("#")) continue
+            if (indentOf(text) <= indent) return false
+        }
+        if (header.first == screen) return false
+        updating = true
+        try {
+            screensModel.selectedItem = header.first
+        } finally {
+            updating = false
+        }
+        setArgs(RenpyScreenSamples.get(project, header.first))
+        return true
+    }
+
+    private fun indentOf(text: CharSequence): Int = text.indexOfFirst { it != ' ' && it != '\t' }.let { if (it < 0) text.length else it }
+
+    /** The line (1-based) the caret is on. */
+    private fun caretLine(): Int = textEditor.editor.caretModel.logicalPosition.line + 1
+
+    /** Puts the caret on [line] of [target] (this file, or opens another of the game's files). */
+    fun navigate(target: String, line: Int) {
+        if (target == relative) {
+            val editor = textEditor.editor
+            val l = (line - 1).coerceIn(0, editor.document.lineCount - 1)
+            val text = editor.document.charsSequence.subSequence(editor.document.getLineStartOffset(l), editor.document.getLineEndOffset(l))
+            editor.caretModel.moveToLogicalPosition(LogicalPosition(l, indentOf(text)))
+            editor.scrollingModel.scrollToCaret(ScrollType.MAKE_VISIBLE)
+        } else {
+            val vf = LocalFileSystem.getInstance().findFileByNioFile(base.resolve(target)) ?: return
+            OpenFileDescriptor(project, vf, line - 1, 0).navigate(true)
+        }
+    }
+
+    /** The widget drawn topmost at a point of the screen (virtual pixels), the screen itself last. */
+    fun boxAt(x: Double, y: Double): RenpyScreenPreview.Box? {
+        val boxes = (lastResult as? RenpyScreenPreview.Rendered)?.boxes ?: return null
+        val inside = boxes.filter { x >= it.x && y >= it.y && x < it.x + it.width && y < it.y + it.height }
+        return inside.lastOrNull { it.kind != "ScreenDisplayable" } ?: inside.lastOrNull()
+    }
+
+    /** The widgets the caret's line made. */
+    fun boxesAtCaret(): List<RenpyScreenPreview.Box> {
+        val boxes = (lastResult as? RenpyScreenPreview.Rendered)?.boxes ?: return emptyList()
+        val line = caretLine()
+        return boxes.filter { it.file == relative && it.line == line && it.kind != "ScreenDisplayable" }
+    }
+
+    /** Where [box]'s centre is drawn in the canvas (UI tests click there). */
+    fun pointOf(box: RenpyScreenPreview.Box): java.awt.Point? = canvas.pointOf(box)
+
+    /** The canvas the screen is drawn in. */
+    val canvasComponent: JComponent get() = canvas
+
+    /** The statement keyword of a widget's line (`textbutton`), for tooltips. */
+    private fun statementOf(box: RenpyScreenPreview.Box): String {
+        if (box.file != relative) return box.kind
+        val doc = textEditor.editor.document
+        val l = box.line - 1
+        if (l !in 0 until doc.lineCount) return box.kind
+        return doc.charsSequence.subSequence(doc.getLineStartOffset(l), doc.getLineEndOffset(l)).trim()
+            .split(Regex("[\\s:(]"), limit = 2).first().ifEmpty { box.kind }
+    }
+
+    private inner class Canvas : JComponent() {
+        var result: RenpyScreenPreview.Rendered? = null
+        private var hover: RenpyScreenPreview.Box? = null
+
+        init {
+            background = JBColor(Color(0x3c3f41), Color(0x2b2b2b))
+            isOpaque = true
+            val mouse = object : MouseAdapter() {
+                override fun mouseMoved(e: MouseEvent) {
+                    val box = toScreen(e.x, e.y)?.let { (x, y) -> boxAt(x, y) }
+                    if (box != hover) {
+                        hover = box
+                        toolTipText = box?.let { "${statementOf(it)} — ${it.file}:${it.line}" }
+                        repaint()
+                    }
+                }
+
+                override fun mouseExited(e: MouseEvent) {
+                    hover = null
+                    repaint()
+                }
+
+                override fun mouseClicked(e: MouseEvent) {
+                    val box = toScreen(e.x, e.y)?.let { (x, y) -> boxAt(x, y) } ?: return
+                    navigate(box.file, box.line)
+                    repaint()
+                }
+            }
+            addMouseListener(mouse)
+            addMouseMotionListener(mouse)
+        }
+
+        /** Where the screen is drawn: x, y, and the scale of its virtual pixels. */
+        private fun placement(r: RenpyScreenPreview.Rendered): Triple<Double, Double, Double> {
+            val margin = JBUI.scale(8).toDouble()
+            val scale = minOf((width - 2 * margin) / r.width, (height - 2 * margin) / r.height).coerceAtLeast(0.05)
+            return Triple((width - r.width * scale) / 2, (height - r.height * scale) / 2, scale)
+        }
+
+        fun pointOf(b: RenpyScreenPreview.Box): java.awt.Point? {
+            val r = result ?: return null
+            val (ox, oy, scale) = placement(r)
+            return java.awt.Point((ox + (b.x + b.width / 2) * scale).toInt(), (oy + (b.y + b.height / 2) * scale).toInt())
+        }
+
+        fun toScreen(px: Int, py: Int): Pair<Double, Double>? {
+            val r = result ?: return null
+            val (ox, oy, scale) = placement(r)
+            val x = (px - ox) / scale
+            val y = (py - oy) / scale
+            return if (x < 0 || y < 0 || x > r.width || y > r.height) null else x to y
+        }
+
+        override fun paintComponent(g: Graphics) {
+            super.paintComponent(g)
+            val g2 = g.create() as Graphics2D
+            try {
+                g2.color = background
+                g2.fillRect(0, 0, width, height)
+                val r = result ?: return
+                val (ox, oy, scale) = placement(r)
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.drawImage(r.image, ox.toInt(), oy.toInt(), (r.width * scale).toInt(), (r.height * scale).toInt(), null)
+                fun rect(b: RenpyScreenPreview.Box) = java.awt.geom.Rectangle2D.Double(ox + b.x * scale, oy + b.y * scale, b.width * scale, b.height * scale)
+                for (b in boxesAtCaret()) {
+                    g2.color = Color(255, 160, 0, 60)
+                    g2.fill(rect(b))
+                    g2.color = Color(255, 160, 0)
+                    g2.stroke = BasicStroke(2f)
+                    g2.draw(rect(b))
+                }
+                hover?.let {
+                    g2.color = Color(80, 160, 255)
+                    g2.stroke = BasicStroke(1.5f)
+                    g2.draw(rect(it))
+                }
+            } finally {
+                g2.dispose()
+            }
+        }
+    }
+
+    override fun getComponent(): JComponent = panel
+    override fun getPreferredFocusedComponent(): JComponent = canvas
+    override fun getName(): String = "Design"
+    override fun setState(state: FileEditorState) {}
+    override fun isModified(): Boolean = false
+    override fun isValid(): Boolean = file.isValid
+    override fun addPropertyChangeListener(listener: PropertyChangeListener) {}
+    override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
+    override fun getFile(): VirtualFile = file
+
+    override fun dispose() {
+        scope.cancel()
+    }
+
+    companion object {
+        /** `screen name` at the start of a line (any indentation: also inside `init` blocks). */
+        private val SCREEN = Regex("""(?m)^([ \t]*)screen[ \t]+([A-Za-z_][A-Za-z0-9_]*)""")
+
+        fun definesScreens(text: CharSequence): Boolean = SCREEN.containsMatchIn(text)
+    }
+}

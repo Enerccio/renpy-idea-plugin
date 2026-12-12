@@ -1,0 +1,352 @@
+package com.github.enerccio.renpy.designer
+
+import com.github.enerccio.renpy.project.RenpyProjectSettings
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.execution.configurations.GeneralCommandLine
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.io.FileUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.awt.image.BufferedImage
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.IOException
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Renders the game's screens with the project SDK, for the screen designer.
+ *
+ * Each game folder gets one Ren'Py process, started on first use with the command
+ * `ide_screen_preview` that `zz_ide_screen_preview.rpy` (on the game's search path, from the IDE's
+ * system folder) adds. It loads the game as Ren'Py does, with no window in front, and answers on a
+ * loopback socket. Saves, persistent data and logs go to the IDE's system folder, not the game's.
+ * After the game's files change on disk the process is started again on the next request; unsaved
+ * edits of one file are sent with the request instead. It stops after [IDLE_MS] without requests.
+ */
+@Service(Service.Level.PROJECT)
+class RenpyScreenPreview(private val project: Project, private val scope: CoroutineScope) : Disposable {
+
+    /** A screen as the game defines it. [file] is relative to the game's base folder (`game/screens.rpy`). */
+    data class ScreenInfo(val name: String, val variant: String?, val file: String, val line: Int, val parameters: List<Pair<String, Boolean>>)
+
+    /** A widget's area in the screen's virtual pixels, and the script line that made it. */
+    data class Box(val file: String, val line: Int, val kind: String, val x: Double, val y: Double, val width: Double, val height: Double)
+
+    sealed interface Result
+    data class Rendered(val image: BufferedImage, val width: Int, val height: Int, val boxes: List<Box>, val samples: String, val millis: Long) : Result
+    data class Failed(val message: String, val file: String?, val line: Int?) : Result
+
+    private inner class Server(val base: Path, val process: Process, val socket: Socket) {
+        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
+        val generation = generations[key(base)]?.get() ?: 0L
+
+        fun ask(request: JsonObject): JsonObject {
+            writer.write(Gson().toJson(request))
+            writer.newLine()
+            writer.flush()
+            val line = reader.readLine() ?: throw IOException("The preview process ended" + exitInfo())
+            return JsonParser.parseString(line).asJsonObject
+        }
+
+        fun exitInfo(): String = if (process.isAlive) "" else " (exit ${process.exitValue()})"
+
+        fun stop() {
+            try {
+                writer.write("{\"op\": \"quit\"}\n")
+                writer.flush()
+            } catch (_: IOException) {
+            }
+            runCatching { socket.close() }
+            if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly()
+        }
+    }
+
+    private val servers = ConcurrentHashMap<String, Server>()
+    private val generations = ConcurrentHashMap<String, AtomicLong>()
+    private val mutex = Mutex()
+    @Volatile private var lastUse = 0L
+
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    private val idleWatch = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** [listener] runs after the game's files changed (to render again), until [parent] is disposed. */
+    fun addListener(parent: Disposable, listener: () -> Unit) {
+        listeners += listener
+        com.intellij.openapi.util.Disposer.register(parent) { listeners -= listener }
+    }
+
+    /** Called when the game's scripts or images change on disk: its process starts again on the next request. */
+    fun invalidate(base: Path) {
+        generations.computeIfAbsent(key(base)) { AtomicLong() }.incrementAndGet()
+        listeners.forEach { it() }
+    }
+
+    /** [invalidate] for the game a changed file belongs to, if one has a preview process. */
+    fun fileChanged(path: String) {
+        val p = FileUtil.toSystemIndependentName(path)
+        for (k in servers.keys) {
+            if (p.startsWith("$k/")) invalidate(Path.of(k))
+        }
+    }
+
+    /** The screens the game defines (with the SL2 language). */
+    suspend fun screens(base: Path): List<ScreenInfo> = call(base) { server ->
+        val answer = server.ask(JsonObject().apply { addProperty("op", "screens") })
+        answer.get("error")?.let { throw IOException(it.asString) }
+        answer.getAsJsonArray("screens").map { e ->
+            val o = e.asJsonObject
+            ScreenInfo(
+                name = o.get("name").asString,
+                variant = o.get("variant")?.takeUnless { it.isJsonNull }?.asString,
+                file = o.get("file").asString,
+                line = o.get("line").asInt,
+                parameters = o.getAsJsonArray("parameters").map { p -> p.asJsonArray[0].asString to p.asJsonArray[1].asBoolean },
+            )
+        }
+    }
+
+    /**
+     * Renders [screen] with [args] (Python keyword arguments, `who="Eileen"`). With [text], the
+     * screens of [file] (relative to [base]) are first defined again from it.
+     */
+    suspend fun render(base: Path, screen: String, args: String, file: String?, text: String?): Result = try {
+        call(base) { server ->
+            val out = dir.resolve("images").resolve(id(base) + ".rgba")
+            Files.createDirectories(out.parent)
+            val started = System.nanoTime()
+            val answer = server.ask(JsonObject().apply {
+                addProperty("op", "render")
+                addProperty("screen", screen)
+                addProperty("args", args)
+                addProperty("out", out.toString())
+                if (file != null && text != null) {
+                    addProperty("file", file)
+                    addProperty("text", text)
+                }
+            })
+            answer.get("error")?.takeUnless { it.isJsonNull }?.let {
+                return@call Failed(it.asString, answer.get("file")?.takeUnless { f -> f.isJsonNull }?.asString,
+                    answer.get("line")?.takeUnless { l -> l.isJsonNull }?.asInt)
+            }
+            val pixels = answer.getAsJsonArray("pixels")
+            val masks = answer.getAsJsonArray("masks").map { it.asLong }
+            val image = decode(Files.readAllBytes(out), pixels[0].asInt, pixels[1].asInt, answer.get("pitch").asInt, masks)
+            val boxes = answer.getAsJsonArray("boxes").map { e ->
+                val b = e.asJsonArray
+                Box(b[0].asString, b[1].asInt, b[2].asString, b[3].asDouble, b[4].asDouble, b[5].asDouble, b[6].asDouble)
+            }
+            Rendered(image, answer.get("width").asInt, answer.get("height").asInt, boxes, answer.get("samples")?.asString.orEmpty(), (System.nanoTime() - started) / 1_000_000)
+        }
+    } catch (e: IOException) {
+        Failed(e.message ?: e.toString(), null, null)
+    }
+
+    private suspend fun <T> call(base: Path, block: (Server) -> T): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            lastUse = System.currentTimeMillis()
+            val k = key(base)
+            var server = servers[k]
+            val current = generations[k]?.get() ?: 0L
+            if (server != null && (!server.process.isAlive || server.generation != current)) {
+                server.stop()
+                servers.remove(k)
+                server = null
+            }
+            if (server == null) {
+                server = start(base)
+                servers[k] = server
+                scheduleIdleStop()
+            }
+            try {
+                block(server)
+            } catch (e: IOException) {
+                server.stop()
+                servers.remove(k)
+                throw e
+            } finally {
+                lastUse = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun start(base: Path): Server {
+        val sdk = RenpyProjectSettings.getInstance(project).sdk ?: throw IOException("No Ren'Py SDK is set for this project.")
+        if (!sdk.isValid) throw IOException("The Ren'Py SDK at ${sdk.homePath} is not usable.")
+        val hook = ensureHook()
+        val work = dir.resolve("games").resolve(id(base))
+        Files.createDirectories(work.resolve("saves"))
+        Files.createDirectories(work.resolve("log"))
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        server.soTimeout = START_TIMEOUT_MS
+        val output = work.resolve("output.txt")
+        val cmd = GeneralCommandLine(sdk.launcher.toString(), base.toString(), "ide_screen_preview", "--savedir", work.resolve("saves").toString())
+            .withWorkingDirectory(base)
+            .withEnvironment("RENPY_SEARCHPATH", hook.toString())
+            .withEnvironment("RENPY_IDE_PREVIEW_PORT", server.localPort.toString())
+            .withEnvironment("RENPY_LOG_BASE", work.resolve("log").toString())
+            .withEnvironment("SDL_MAC_BACKGROUND_APP", "1")
+            .withEnvironment("SDL_AUDIODRIVER", "dummy")
+            .withEnvironment("PYTHONUNBUFFERED", "1")
+        val process = cmd.toProcessBuilder()
+            .redirectErrorStream(true)
+            .redirectOutput(output.toFile())
+            .start()
+        val socket = try {
+            server.use { s ->
+                // Wait for the game to connect, or to fail loading.
+                val deadline = System.currentTimeMillis() + START_TIMEOUT_MS
+                s.soTimeout = 500
+                var accepted: Socket? = null
+                while (accepted == null) {
+                    try {
+                        accepted = s.accept()
+                    } catch (_: SocketTimeoutException) {
+                        if (!process.isAlive) throw IOException(startFailure(work, output))
+                        if (System.currentTimeMillis() > deadline) {
+                            process.destroyForcibly()
+                            throw IOException("Ren'Py did not start the preview in ${START_TIMEOUT_MS / 1000} s.")
+                        }
+                    }
+                }
+                accepted
+            }
+        } catch (e: IOException) {
+            if (process.isAlive) process.destroyForcibly()
+            throw e
+        }
+        socket.soTimeout = REQUEST_TIMEOUT_MS
+        val s = Server(base, process, socket)
+        val ready = s.reader.readLine() ?: throw IOException(startFailure(work, output))
+        LOG.info("Screen preview for $base: $ready")
+        return s
+    }
+
+    /** What Ren'Py said when it could not load the game: the end of `traceback.txt` / `errors.txt`, or its output. */
+    private fun startFailure(work: Path, output: Path): String {
+        for (name in listOf("errors.txt", "traceback.txt")) {
+            val f = work.resolve("log").resolve(name)
+            if (Files.isRegularFile(f)) {
+                val text = Files.readString(f).trim()
+                if (text.isNotEmpty()) return "Ren'Py could not load the game:\n" + text.lines().take(40).joinToString("\n")
+            }
+        }
+        val text = runCatching { Files.readString(output) }.getOrDefault("").trim()
+        return "Ren'Py could not start the preview." + if (text.isEmpty()) "" else "\n" + text.lines().takeLast(30).joinToString("\n")
+    }
+
+    private fun scheduleIdleStop() {
+        if (!idleWatch.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                watchIdle()
+            } finally {
+                idleWatch.set(false)
+            }
+        }
+    }
+
+    private suspend fun watchIdle() {
+        run {
+            while (servers.isNotEmpty()) {
+                delay(60_000)
+                if (System.currentTimeMillis() - lastUse > IDLE_MS && mutex.tryLock()) {
+                    try {
+                        servers.values.forEach { it.stop() }
+                        servers.clear()
+                    } finally {
+                        mutex.unlock()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Stops every preview process (tests, project close). */
+    fun stopAll() {
+        servers.values.forEach { it.stop() }
+        servers.clear()
+    }
+
+    override fun dispose() = stopAll()
+
+    companion object {
+        private val LOG = logger<RenpyScreenPreview>()
+        private const val START_TIMEOUT_MS = 120_000
+        private const val REQUEST_TIMEOUT_MS = 60_000
+        private const val IDLE_MS = 10 * 60 * 1000L
+        private const val HOOK = "zz_ide_screen_preview.rpy"
+
+        fun getInstance(project: Project): RenpyScreenPreview = project.service()
+
+        val dir: Path get() = Path.of(PathManager.getSystemPath(), "renpy-support", "designer")
+
+        private fun key(base: Path): String = FileUtil.toSystemIndependentName(base.normalize().toString())
+
+        private fun id(base: Path): String {
+            val name = base.fileName?.toString()?.replace(Regex("[^A-Za-z0-9._-]"), "_") ?: "game"
+            return name + "-" + Integer.toHexString(key(base).hashCode())
+        }
+
+        /** Writes the hook from the plugin's resources; drops a compiled copy of an older one. */
+        @Throws(IOException::class)
+        fun ensureHook(): Path {
+            val bytes = RenpyScreenPreview::class.java.getResourceAsStream("/renpy/designer/hook/$HOOK")?.use { it.readBytes() }
+                ?: throw IOException("missing resource $HOOK")
+            val hook = dir.resolve("hook")
+            val target = hook.resolve(HOOK)
+            if (!(Files.exists(target) && Files.readAllBytes(target).contentEquals(bytes))) {
+                Files.createDirectories(hook)
+                Files.write(target, bytes)
+                Files.deleteIfExists(hook.resolve(HOOK + "c"))
+            }
+            return hook
+        }
+
+        /**
+         * The surface's pixels: rows of [pitch] bytes, each pixel a little-endian 32-bit integer whose
+         * channels [masks] (r, g, b, a) give.
+         */
+        fun decode(bytes: ByteArray, width: Int, height: Int, pitch: Int, masks: List<Long>): BufferedImage {
+            val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val shifts = masks.map { m -> if (m == 0L) -1 else java.lang.Long.numberOfTrailingZeros(m) }
+            val row = IntArray(width)
+            for (y in 0 until height) {
+                val start = y * pitch
+                for (x in 0 until width) {
+                    val p = buffer.getInt(start + x * 4).toLong() and 0xFFFFFFFFL
+                    fun channel(i: Int): Int = if (shifts[i] < 0) 255 else ((p and masks[i]) ushr shifts[i]).toInt() and 0xFF
+                    row[x] = (channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2)
+                }
+                image.setRGB(0, y, width, 1, row, 0, width)
+            }
+            return image
+        }
+    }
+}
