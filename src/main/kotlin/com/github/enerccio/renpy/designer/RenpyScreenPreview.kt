@@ -57,8 +57,25 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     /** A widget's area in the screen's virtual pixels, and the script line that made it. */
     data class Box(val file: String, val line: Int, val kind: String, val x: Double, val y: Double, val width: Double, val height: Double)
 
+    /** A property of a statement: its name, its value's source text, and the line that value is on. */
+    data class Property(val name: String, val value: String, val line: Int)
+
+    /**
+     * A statement of the screen: [kind] is the statement (`textbutton`, `vbox`, `if`, `use`, …),
+     * [label] how it reads; the statements of a `use`d screen are inside its `use`.
+     */
+    data class Node(val kind: String, val label: String, val file: String?, val line: Int?, val properties: List<Property>, val children: List<Node>) {
+        /** Whether properties can be added to it (a displayable or the screen; not if, for, use). */
+        val takesProperties: Boolean get() = kind !in setOf("if", "elif", "else", "for", "use", "default", "transclude")
+
+        fun walk(): Sequence<Node> = sequenceOf(this) + children.asSequence().flatMap { it.walk() }
+    }
+
     sealed interface Result
-    data class Rendered(val image: BufferedImage, val width: Int, val height: Int, val boxes: List<Box>, val samples: String, val millis: Long) : Result
+    data class Rendered(
+        val image: BufferedImage, val width: Int, val height: Int, val boxes: List<Box>, val samples: String, val millis: Long,
+        val tree: Node? = null,
+    ) : Result
     data class Failed(val message: String, val file: String?, val line: Int?) : Result
 
     private inner class Server(val base: Path, val process: Process, val socket: Socket) {
@@ -107,9 +124,25 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
         listeners.forEach { it() }
     }
 
-    /** [invalidate] for the game a changed file belongs to, if one has a preview process. */
+    private val designed = ConcurrentHashMap<String, Int>()
+
+    /** A designer shows [path] until [parent] is disposed: its text goes with every render. */
+    fun designing(path: String, parent: Disposable) {
+        val p = FileUtil.toSystemIndependentName(path)
+        designed.merge(p, 1, Int::plus)
+        com.intellij.openapi.util.Disposer.register(parent) { designed.computeIfPresent(p) { _, n -> (n - 1).takeIf { it > 0 } } }
+    }
+
+    /**
+     * [invalidate] for the game a changed file belongs to, if one has a preview process. A file a
+     * designer shows only renders again: its text, screens and styles go with each render anyway.
+     */
     fun fileChanged(path: String) {
         val p = FileUtil.toSystemIndependentName(path)
+        if (designed.containsKey(p)) {
+            listeners.forEach { it() }
+            return
+        }
         for (k in servers.keys) {
             if (p.startsWith("$k/")) invalidate(Path.of(k))
         }
@@ -161,10 +194,41 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
                 val b = e.asJsonArray
                 Box(b[0].asString, b[1].asInt, b[2].asString, b[3].asDouble, b[4].asDouble, b[5].asDouble, b[6].asDouble)
             }
-            Rendered(image, answer.get("width").asInt, answer.get("height").asInt, boxes, answer.get("samples")?.asString.orEmpty(), (System.nanoTime() - started) / 1_000_000)
+            val tree = answer.get("tree")?.takeUnless { it.isJsonNull }?.asJsonObject?.let { node(it) }
+            Rendered(image, answer.get("width").asInt, answer.get("height").asInt, boxes, answer.get("samples")?.asString.orEmpty(),
+                (System.nanoTime() - started) / 1_000_000, tree)
         }
     } catch (e: IOException) {
         Failed(e.message ?: e.toString(), null, null)
+    }
+
+    private fun node(o: JsonObject): Node = Node(
+        kind = o.get("kind").asString,
+        label = o.get("label").asString,
+        file = o.get("file")?.takeUnless { it.isJsonNull }?.asString,
+        line = o.get("line")?.takeUnless { it.isJsonNull }?.asInt,
+        properties = o.getAsJsonArray("props").map { p ->
+            val a = p.asJsonArray
+            Property(a[0].asString, a[1].asString, a[2].takeUnless { it.isJsonNull }?.asInt ?: 0)
+        },
+        children = o.getAsJsonArray("children").map { node(it.asJsonObject) },
+    )
+
+    private val propertyNames = ConcurrentHashMap<String, List<String>>()
+
+    /** The properties a screen statement accepts (`textbutton` → action, xalign, …), as Ren'Py's parser lists them. */
+    suspend fun properties(base: Path, statement: String): List<String> {
+        propertyNames[statement]?.let { return it }
+        val names = try {
+            call(base) { server ->
+                val answer = server.ask(JsonObject().apply { addProperty("op", "properties"); addProperty("statement", statement) })
+                answer.getAsJsonArray("properties")?.map { it.asString }.orEmpty()
+            }
+        } catch (e: IOException) {
+            return emptyList()
+        }
+        if (names.isNotEmpty()) propertyNames[statement] = names
+        return names
     }
 
     private suspend fun <T> call(base: Path, block: (Server) -> T): T = withContext(Dispatchers.IO) {

@@ -1099,7 +1099,7 @@ class RenpyIdeUiTest {
                     """
                     $designer
                     var r = d.getLastResult();
-                    (r != null && String(d.getScreen()) == "main_menu") ? String(r.getClass().getSimpleName()) + (r.getBoxes ? "" : ": " + r.getMessage()) : "";
+                    (r != null && String(d.getLastScreen()) == "main_menu") ? String(r.getClass().getSimpleName()) + (r.getBoxes ? "" : ": " + r.getMessage()) : "";
                     """.trimIndent(),
                 ).takeIf { it.isNotEmpty() }
             }
@@ -1152,6 +1152,91 @@ class RenpyIdeUiTest {
                 """
                 var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
                 // The edit was never saved: the file on disk is the original; drop the edit.
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf);
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().reloadFromDisk(doc);
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+            assertEquals(original, Files.readString(screens))
+        }
+    }
+
+    /**
+     * The designer's structure: selecting a statement in the tree puts the caret on it, and adding,
+     * changing and removing a property edits that line of the script.
+     */
+    @Test
+    fun tub_screenDesignerTreeEditsProperties() {
+        val screens = projectDir!!.resolve("game/screens.rpy")
+        val original = Files.readString(screens)
+        val lines = original.removePrefix("\uFEFF").lines()
+        val header = lines.indexOfFirst { it.startsWith("screen main_menu") }
+        val start = lines.indexOfFirst { it.trim().startsWith("textbutton _(\"Start\")") }
+        val startText = lines[start]
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed.getPreviewEditor();
+            var st = d.getStructure();
+            var doc = ed.getEditor().getDocument();
+            function lineText(n) { return String(doc.getText(new com.intellij.openapi.util.TextRange(doc.getLineStartOffset(n), doc.getLineEndOffset(n)))); }
+            function later(f) { app.invokeAndWait(new java.lang.Runnable({ run: f })); }
+        """.trimIndent()
+        try {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${screens.js()}");
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.openFile(vf, true);
+                var ed = fem.getSelectedEditor(vf);
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition($header, 0));
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            waitFor("main_menu's tree", 180_000) {
+                // (The tree is read on the EDT: off it, its row count is not kept up to date.)
+                js("$designer\n(d.getLastResult() != null && String(d.getLastScreen()) == 'main_menu' && st.getTree().getRowCount() > 5) ? 'ok' : '';", edt = true)
+                    .takeIf { it == "ok" }
+            }
+
+            // The Start button, inside `use navigation`, selected in the tree: the caret goes to it.
+            val selected = js(
+                """
+                $designer
+                var t = st.getTree(); var path = null;
+                for (var i = 0; i < t.getRowCount(); i++) if (t.getPathForRow(i).getLastPathComponent().getUserObject().getLine() == ${start + 1}) path = t.getPathForRow(i);
+                t.setSelectionPath(path);
+                String(ed.getEditor().getCaretModel().getLogicalPosition().line) + " " + st.getSelected().getProperties().size();
+                """.trimIndent(),
+                edt = true,
+            )
+            assertEquals("$start 1", selected)
+
+            fun lineNow() = js("$designer\nlineText($start);")
+            fun waitProps(what: String, ok: (String) -> Boolean) = waitFor(what, 60_000) {
+                js("$designer\nvar s = st.getSelected(); s == null ? '' : String(s.getProperties());").takeIf(ok)
+            }
+
+            js("$designer\nlater(function () { st.addProperty('xalign', '0.5'); }); 'ok';")
+            assertEquals("$startText xalign 0.5", lineNow())
+            waitProps("xalign added") { it.contains("name=xalign, value=0.5") }
+
+            js("$designer\nlater(function () { st.setProperty('xalign', '1.0'); }); 'ok';")
+            assertEquals("$startText xalign 1.0", lineNow())
+            waitProps("xalign changed") { it.contains("name=xalign, value=1.0") }
+
+            js("$designer\nlater(function () { st.removeProperty('xalign'); }); 'ok';")
+            assertEquals(startText, lineNow())
+            waitProps("xalign removed") { it.isNotEmpty() && !it.contains("xalign") }
+        } finally {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
                 app.invokeAndWait(new java.lang.Runnable({ run: function () {
                     var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf);
                     com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().reloadFromDisk(doc);

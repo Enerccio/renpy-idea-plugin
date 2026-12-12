@@ -10,6 +10,11 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   the game's styles, images and `gui` settings. Clicking a widget goes to the line that made it;
   the widgets of the caret's line are highlighted; edits show without saving. Screens that take
   parameters get sample values (editable). Ren'Py runs in the background, with no window.
+- Screen designer, second part: the screen's statements as a tree (with `use`d screens inside)
+  and the selected statement's properties in a table, synced with the caret and the preview.
+  Changing, adding (from the properties Ren'Py accepts for that statement) and removing a property
+  edits that line of the script, one undo step each. Saving the screen's file, styles included,
+  no longer reloads the game.
 
 ## 0.12.0
 

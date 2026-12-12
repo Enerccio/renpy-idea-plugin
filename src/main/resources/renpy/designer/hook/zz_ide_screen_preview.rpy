@@ -16,6 +16,9 @@
 #          is the window's scale of the screen.
 #          With `text`, that file's screens are parsed again from it first, so edits that are not
 #          saved are shown. Boxes are in the screen's virtual pixels, in drawing order.
+#          `tree`: the screen's statements, {kind, label, file, line, props: [[name, expr, line]],
+#          children}, with `use`d screens' statements inside their `use`.
+#   {"op": "properties", "statement": "textbutton"} -> {"properties": [names]}
 #   {"op": "quit"}
 # Any failure answers {"error": message, "file": f, "line": n} (the script line, when known).
 
@@ -97,12 +100,15 @@ init -1500 python:
                 return {"error": message.strip(), "file": filename, "line": line}
 
             found = []
+            styles = []
 
             def walk(nodes):
                 for n in nodes or ():
                     # (In the store `renpy` is the scripting API, not the package: compare by name.)
-                    if type(n).__name__ == "Screen" and type(n).__module__ == "renpy.ast":
+                    if type(n).__module__ == "renpy.ast" and type(n).__name__ == "Screen":
                         found.append(n)
+                    elif type(n).__module__ == "renpy.ast" and type(n).__name__ == "Style":
+                        styles.append(n)
                     # (`list` in the store is Ren'Py's revertable list: check the type's name.)
                     block = getattr(n, "block", None)
                     if type(block).__name__ == "list":
@@ -110,6 +116,12 @@ init -1500 python:
 
             walk(stmts)
             redefined.extend(n.screen.name for n in found)
+            # The file's `style` statements are applied again, so a style edited there shows
+            # without loading the game again. (A property removed stays until Refresh does.)
+            if styles:
+                for n in styles:
+                    n.apply()
+                renpy.style.rebuild()
             # Only the screens defined again are analyzed and prepared (all of them takes seconds).
             old_predicting = renpy.display.predict.predicting
             renpy.display.predict.predicting = True
@@ -132,6 +144,85 @@ init -1500 python:
                 renpy.display.predict.predicting = old_predicting
             renpy.display.screen.predict_cache.clear()
             return None
+
+        def located(expr, default_line):
+            return [str(expr), getattr(expr, "linenumber", None) or default_line]
+
+        def keywords_of(node, line):
+            return [[k, ] + located(v, line) for k, v in getattr(node, "keyword", None) or []]
+
+        def tree_of(n, stack):
+            """A screen statement and what it contains: kind, label, file, line, properties, children.
+            An `if` gives its branches (`if`, `elif`, `else`), a list; `python` and `pass` nothing."""
+            sl = renpy.sl2.slast
+            loc = getattr(n, "location", None) or (None, None)
+            f, line = loc[0], loc[1]
+            node = {"kind": type(n).__name__, "label": type(n).__name__, "file": f, "line": line, "props": [], "children": []}
+            name = type(n).__name__
+
+            def children(nodes, st):
+                rv = []
+                for x in nodes or ():
+                    c = tree_of(x, st)
+                    if isinstance(c, dict):
+                        rv.append(c)
+                    elif c:
+                        rv.extend(c)  # an if's branches, side by side
+                return rv
+
+            if name == "SLScreen":
+                node.update(kind="screen", label="screen " + n.name + (str(n.parameters) if n.parameters is not None else ""),
+                            props=keywords_of(n, line), children=children(n.children, stack))
+            elif name == "SLDisplayable":
+                node.update(kind=n.name, label=" ".join([n.name] + [str(p) for p in n.positional]),
+                            props=keywords_of(n, line), children=children(n.children, stack))
+            elif name in ("SLIf", "SLShowIf"):
+                word = "if" if name == "SLIf" else "showif"
+                branches = []
+                for index, (condition, block) in enumerate(n.entries):
+                    bl = getattr(block, "location", (f, line))
+                    label = ("%s %s" % (word, condition)) if index == 0 else ("else" if condition is None else "elif %s" % condition)
+                    branches.append({"kind": label.split(" ")[0], "label": label, "file": bl[0], "line": line if index == 0 else bl[1],
+                                     "props": keywords_of(block, bl[1]), "children": children(block.children, stack)})
+                return branches
+            elif name == "SLFor":
+                node.update(kind="for", label="for %s in %s" % (n.variable, n.expression), props=keywords_of(n, line),
+                            children=children(n.children, stack))
+            elif name == "SLUse":
+                target = n.target
+                node.update(kind="use", label="use %s%s" % (target, str(n.args) if n.args is not None else ""))
+                used = []
+                if isinstance(target, str) and target not in stack:
+                    screen = renpy.display.screen.get_screen_variant(target)
+                    ast = getattr(screen, "ast", None)
+                    if ast is not None:
+                        used = children(ast.children, stack + [target])
+                if n.block is not None:
+                    used += children(n.block.children, stack)
+                node["children"] = used
+            elif name == "SLCustomUse":
+                node.update(kind=n.target, label=" ".join([n.target] + [str(p) for p in n.positional]))
+                if n.block is not None:
+                    node.update(props=keywords_of(n.block, line), children=children(n.block.children, stack))
+            elif name == "SLPython":
+                return None
+            elif name == "SLDefault":
+                node.update(kind="default", label="default %s = %s" % (n.variable, n.expression))
+            elif name == "SLTransclude":
+                node.update(kind="transclude", label="transclude")
+            elif name == "SLPass":
+                return None
+            return node
+
+        def properties(statement):
+            """The keyword properties a screen statement accepts, without the state-prefixed copies."""
+            parser = renpy.sl2.slparser.statements.get(statement)
+            if parser is None:
+                return {"properties": []}
+            prefixes = ("hover_", "idle_", "selected_", "insensitive_", "activate_", "selected_hover_", "selected_idle_",
+                        "selected_insensitive_", "selected_activate_")
+            names = sorted(k for k in parser.keyword if not k.startswith(prefixes))
+            return {"properties": names}
 
         def boxes_of(render):
             rv = []
@@ -200,7 +291,9 @@ init -1500 python:
                 f.write(bytes(surf.get_buffer()))
             os.replace(tmp, out)
             t3 = time.time()
+            tree = tree_of(screen.ast, [name]) if getattr(screen, "ast", None) is not None else None
             return {
+                "tree": tree,
                 "width": width, "height": height, "samples": ", ".join(samples), "redefined": redefined,
                 "pixels": list(surf.get_size()), "pitch": surf.get_pitch(),
                 "bytes": surf.get_bytesize(), "masks": list(surf.get_masks()), "boxes": boxes_of(r),
@@ -228,6 +321,8 @@ init -1500 python:
                     result = screens()
                 elif op == "render":
                     result = render(req)
+                elif op == "properties":
+                    result = properties(req.get("statement", ""))
                 else:
                     result = {"error": "unknown op %r" % op}
             except Exception as e:

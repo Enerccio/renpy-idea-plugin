@@ -19,6 +19,7 @@ import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.JBColor
+import com.intellij.ui.JBSplitter
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
@@ -78,11 +79,26 @@ class RenpyScreenDesigner(
     private val argsField = JBTextField(10)
     private val canvas = Canvas()
     private val status = JBLabel()
+    val structure = RenpyScreenStructure(
+        project, base,
+        onSelect = { node -> if (node.file != null && node.line != null) navigate(node.file, node.line) },
+        propertiesOf = { statement, then ->
+            scope.launch {
+                val names = preview.properties(base, statement)
+                withContext(Dispatchers.EDT) { then(names) }
+            }
+        },
+        report = { message -> showStatus(message, null) },
+    )
     private var statusLine: Int? = null
     private var statusFile: String? = null
     private var updating = false
 
     @Volatile var lastResult: RenpyScreenPreview.Result? = null
+        private set
+
+    /** The screen [lastResult] is of (the picker may already show the next one). */
+    @Volatile var lastScreen: String? = null
         private set
 
     /** The screen shown: the one at the caret, or the one picked. */
@@ -97,8 +113,11 @@ class RenpyScreenDesigner(
                 add(JBLabel("Screen:"))
                 add(screenCombo)
                 add(JButton(AllIcons.Actions.Refresh).apply {
-                    toolTipText = "Render again"
-                    addActionListener { request() }
+                    toolTipText = "Load the game again and render (after changes to other files, defines or images)"
+                    addActionListener {
+                        preview.invalidate(base)
+                        request()
+                    }
                 })
             }, BorderLayout.WEST)
         })
@@ -107,7 +126,10 @@ class RenpyScreenDesigner(
             add(argsField, BorderLayout.CENTER)
         })
         add(bar, BorderLayout.NORTH)
-        add(canvas, BorderLayout.CENTER)
+        add(JBSplitter(true, 0.62f).apply {
+            firstComponent = canvas
+            secondComponent = structure.component
+        }, BorderLayout.CENTER)
         status.border = JBUI.Borders.empty(2, 6)
         status.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
@@ -141,13 +163,19 @@ class RenpyScreenDesigner(
         textEditor.editor.caretModel.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
                 // A line the shown screen draws (also through `use`) keeps it; another screen's switches.
-                if (boxesAtCaret().isEmpty() && selectScreenAtCaret()) request() else canvas.repaint()
+                if (boxesAtCaret().isEmpty() && selectScreenAtCaret()) {
+                    request()
+                } else {
+                    structure.select(relative, caretLine())
+                    canvas.repaint()
+                }
             }
         }, this)
         panel.addHierarchyListener { e ->
             if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && panel.isShowing) request()
         }
         preview.addListener(this) { request() }
+        preview.designing(file.path, this)
 
         @OptIn(FlowPreview::class)
         scope.launch {
@@ -186,14 +214,17 @@ class RenpyScreenDesigner(
         }
         withContext(Dispatchers.EDT) { status.text = "Rendering $name…"; status.foreground = UIUtil.getContextHelpForeground() }
         val result = preview.render(base, name, args, relative, text)
-        withContext(Dispatchers.EDT) { show(result) }
+        withContext(Dispatchers.EDT) { show(result, name) }
     }
 
-    private fun show(result: RenpyScreenPreview.Result) {
+    private fun show(result: RenpyScreenPreview.Result, screen: String) {
         lastResult = result
+        lastScreen = screen
         when (result) {
             is RenpyScreenPreview.Rendered -> {
                 canvas.result = result
+                structure.show(result.tree)
+                structure.select(relative, caretLine())
                 argsField.emptyText.text = result.samples.ifEmpty { "None needed" }.let { "Sample values: $it" }
                 status.foreground = UIUtil.getContextHelpForeground()
                 status.text = "${result.width}×${result.height}, rendered by Ren'Py in ${result.millis} ms"
@@ -288,7 +319,10 @@ class RenpyScreenDesigner(
     fun boxesAtCaret(): List<RenpyScreenPreview.Box> {
         val boxes = (lastResult as? RenpyScreenPreview.Rendered)?.boxes ?: return emptyList()
         val line = caretLine()
-        return boxes.filter { it.file == relative && it.line == line && it.kind != "ScreenDisplayable" }
+        // On a property's line, the widgets of the statement it belongs to.
+        val owner = structure.nodeAt(relative, line)
+        val lines = setOfNotNull(line, owner?.takeIf { it.file == relative }?.line)
+        return boxes.filter { it.file == relative && it.line in lines && it.kind != "ScreenDisplayable" }
     }
 
     /** Where [box]'s centre is drawn in the canvas (UI tests click there). */

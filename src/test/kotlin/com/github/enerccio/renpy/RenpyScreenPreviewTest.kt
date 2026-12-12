@@ -89,6 +89,17 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         val scale = menu.image.width / 1280.0
         assertEquals(255, menu.image.getRGB((10 * scale).toInt(), (10 * scale).toInt()) ushr 24)
 
+        // The structure: `use navigation` holds navigation's statements, with their properties' lines.
+        val tree = menu.tree!!
+        assertEquals("screen", tree.kind)
+        val use = tree.walk().single { it.kind == "use" && it.label == "use navigation" }
+        val startNode = use.walk().single { it.line == start }
+        assertEquals("textbutton", startNode.kind)
+        assertEquals(listOf(RenpyScreenPreview.Property("action", "Start()", start)), startNode.properties)
+        assertTrue(tree.walk().any { it.kind == "else" })
+        val accepted = blocking { preview.properties(base, "textbutton") }
+        assertTrue(accepted.toString(), "action" in accepted && "xalign" in accepted && accepted.none { it.startsWith("hover_") })
+
         // `say` needs `who` and `what`: samples are used and reported.
         val sayResult = blocking { preview.render(base, "say", "", null, null) } as RenpyScreenPreview.Rendered
         assertTrue(sayResult.samples, sayResult.samples.contains("who=\"Eileen\"") && sayResult.samples.contains("what="))

@@ -257,6 +257,34 @@ Ren'Py renders it; the code stays the only source of truth.
   samples for `say`, unsaved edits, parse and runtime errors, a restart after a file changes,
   which files get the designer) and the UI test `tu_screenDesignerShowsTheScreenAtTheCaret`.
 
+### 4.14 Screen designer, phase 2: structure and properties (v0.13)
+
+Below the preview, the Design view has the screen's statements as a tree and the selected
+statement's properties as a table (`RenpyScreenStructure`).
+
+- **Tree**: the hook's render reply carries `tree`, built from the screen's SL2 AST (the one just
+  defined from the editor's text): each statement's kind (`textbutton`, `vbox`, …), label (with its
+  positional arguments), file, line and keyword properties, each with the line its value is on
+  (`PyExpr.linenumber`). An `if` gives its branches side by side; a `use` of an SL2 screen holds that
+  screen's statements (guarded against loops); `python` and `pass` are left out.
+- **Sync**: selecting a statement puts the caret on it; the caret selects the statement that starts
+  on its line or has a property there (and the preview highlights that statement's widgets); a click
+  in the preview moves the caret, so the tree follows. After a render the selection is cleared and
+  found again by line, so a table never edits with stale lines.
+- **Edits** (`RenpyScreenEdits`, one `WriteCommandAction` each, so one undo step): set replaces only
+  the value, found as `name <old value>` in the code of the value's line (not inside a string or a
+  comment, not as part of a longer name); add puts `name value` on a new line at the top of the
+  statement's block (with the block's indentation) or at the end of the statement's line before a
+  comment; remove deletes `name value`, or the line when nothing else is on it. Anything it cannot
+  do safely (a value over several lines, text not where Ren'Py said) is refused with a message.
+  The add list comes from Ren'Py's own parser (`slparser.statements[name].keyword`, without the
+  `hover_`/`idle_`/… copies).
+- **Saving**: a file open in a designer no longer restarts the preview when saved: its screens and
+  now also its `style` statements are applied again from its text with every render (a property
+  removed from a style stays until Refresh, which loads the game again).
+- Tested: `RenpyScreenEditsTest`, the tree and property list in `RenpyScreenPreviewTest`, and the UI
+  test `tub_screenDesignerTreeEditsProperties` (select in the tree, add, change, remove).
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model
