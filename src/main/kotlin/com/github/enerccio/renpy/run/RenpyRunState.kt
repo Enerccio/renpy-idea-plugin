@@ -8,11 +8,9 @@ import com.intellij.execution.process.KillableColoredProcessHandler
 import com.intellij.execution.process.ProcessAdapter
 import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessHandler
+import com.intellij.execution.process.ProcessOutputTypes
 import com.intellij.execution.process.ProcessTerminatedListener
 import com.intellij.execution.runners.ExecutionEnvironment
-import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.util.execution.ParametersListUtil
 import java.nio.file.Files
 import java.nio.file.Path
@@ -64,28 +62,57 @@ class RenpyRunState(private val configuration: RenpyRunConfiguration, environmen
         // A game paused by a debugger ignores SIGTERM, so Stop always kills hard.
         handler.setShouldKillProcessSoftly(false)
         ProcessTerminatedListener.attach(handler)
-        if (base != null) handler.addProcessListener(OpenTracebackOnCrash(configuration, base, started))
+        if (base != null) handler.addProcessListener(PrintTracebackOnCrash(handler, base, started))
         if (base != null && configuration.command == RenpyCommand.DISTRIBUTE) {
             handler.addProcessListener(RenpyDistributeNotifier(configuration, base, started))
         }
         return handler
     }
 
-    /** After a crash, opens the `traceback.txt` / `errors.txt` that Ren'Py wrote during this run. */
-    private class OpenTracebackOnCrash(
-        private val configuration: RenpyRunConfiguration,
+    /**
+     * Prints the `traceback.txt` / `errors.txt` Ren'Py writes during this run into the run console,
+     * where the file references in it are links: as soon as it appears (the game is still showing
+     * its error screen), and again at exit if it changed. The editor is left alone.
+     */
+    internal class PrintTracebackOnCrash(
+        private val handler: ProcessHandler,
         private val base: Path,
         private val started: Long,
     ) : ProcessAdapter() {
+        private val printed = mutableMapOf<Path, Long>()
+        private var watch: java.util.concurrent.ScheduledFuture<*>? = null
+
+        override fun startNotified(event: ProcessEvent) {
+            watch = com.intellij.util.concurrency.AppExecutorUtil.getAppScheduledExecutorService()
+                .scheduleWithFixedDelay({ check() }, 1, 1, java.util.concurrent.TimeUnit.SECONDS)
+        }
+
         override fun processTerminated(event: ProcessEvent) {
-            val report = listOf("traceback.txt", "errors.txt").map { base.resolve(it) }
-                .filter { Files.isRegularFile(it) && Files.getLastModifiedTime(it).toMillis() >= started - 1000 }
-                .maxByOrNull { Files.getLastModifiedTime(it).toMillis() } ?: return
-            ApplicationManager.getApplication().invokeLater({
-                val vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(report) ?: return@invokeLater
-                vf.refresh(false, false)
-                FileEditorManager.getInstance(configuration.project).openFile(vf, true)
-            }, configuration.project.disposed)
+            watch?.cancel(false)
+            check()
+        }
+
+        @Synchronized
+        private fun check() {
+            for (name in listOf("traceback.txt", "errors.txt")) {
+                val file = base.resolve(name)
+                val modified = try {
+                    if (!Files.isRegularFile(file)) continue
+                    Files.getLastModifiedTime(file).toMillis()
+                } catch (_: java.io.IOException) {
+                    continue
+                }
+                if (modified < started - 1000 || printed[file] == modified) continue
+                // Ren'Py may still be writing it; a file that is still growing is read next time.
+                val text = try {
+                    Files.readString(file)
+                } catch (_: java.io.IOException) {
+                    continue
+                }
+                if (text.isBlank()) continue
+                printed[file] = modified
+                handler.notifyTextAvailable("\n=== $name ===\n" + text.trimEnd() + "\n\n", ProcessOutputTypes.STDERR)
+            }
         }
     }
 }
