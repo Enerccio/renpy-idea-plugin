@@ -389,6 +389,51 @@ track, its position and length and seeks with a slider. The playing row is marke
   pause, seek, Ogg, stop, a missing file, a track that ends) and the UI test
   `tga_assetsAudioPlays`.
 
+### 4.19 Outline: init order and labels (v0.13)
+
+The "Ren'Py Outline" tool window (left, below the Project view) has two tabs.
+
+- **Init Order**: every statement that runs while the game starts, grouped by priority, in the
+  order Ren'Py runs it; `python early` blocks first. Double-click or Enter goes to the statement.
+  A toggle adds Ren'Py's own scripts (`renpy/common`), which run before and between the game's.
+- **Labels**: each script's labels, local labels under their global one, scripts in load order.
+- **The order is Ren'Py's own** (`renpy/script.py`, `renpy/parser.py`): scripts sort by
+  `game_key` (a path that starts before "A", such as `00init`, first; `libs/` and `mods/` handled),
+  Ren'Py's own before the game's; init code is then stably sorted by priority, so ties run in
+  script order, then line order. Priorities: `init N` (default 0), `define`/`default`/`transform N`
+  (0), `image` 500, `screen` -500 (a number after `screen` is the screen-language version),
+  `style`, `layeredimage` and `translate x strings` 0, all plus the file's `init offset`.
+  `translate x python`/`style` run when the language changes and `init label` is a label, so
+  neither is listed. `_ren.py` files: the statements of their `"""renpy` blocks.
+- Checked against Ren'Py 8.6.2: for The Question, the list of all 429 game init statements, and
+  the 621 with Ren'Py's own, is the one `renpy.game.script.initcode` holds in the running game, in
+  the same order. Tests: `RenpyOutlineTest`.
+
+### 4.20 Documentation on hover (v0.13)
+
+Hover (or Quick Documentation) shows Ren'Py's manual, read from the SDK's own `doc/` pages, so it
+is the manual of the game's Ren'Py version and works offline. `RenpyManual` reads the Sphinx HTML
+once per SDK: documented objects by id (`config.name`, `renpy.pause`, `Character`,
+`style-property-xalign`, `transform-property-zoom`, `screen-property-modal`) and sections by anchor
+(`show-statement`, `vbox`, ATL's `repeat-statement`, `warpers`). Links open the SDK's pages.
+
+- **In a script**, the word under the mouse by where it is: a statement's first word is the
+  statement (`show`, `jump`, `$`, `init python`, `menu`); in a screen's block it is a
+  screen-language statement (`vbox`, `textbutton`) or a property; in ATL (`transform`, `image` or
+  `show` blocks) an ATL statement, a warper or a transform property; in a `style` block a style
+  property. `define config.name` / `define gui.text_size` show the variable's entry.
+- **Names of the game's own** labels, screens, images, transforms and `define`s show their line,
+  the `##` comment above them and where they are.
+- **In Python** in Ren'Py files (and `_ren.py`), Ren'Py's API (`renpy.pause`, `Character`,
+  `config.name`): the manual's entry, ahead of PyCharm's (most of the API has no docstring); the
+  rest is PyCharm's. Tests: `RenpyDocumentationTest`.
+
+### 4.21 Project view: a script and its compiled file as one node (v0.13)
+
+`script.rpyc` folds under `script.rpy` (and `.rpymc` under `.rpym`) through the platform's file
+nesting, as `.js.map` under `.js`: one node, expandable. A `.rpyc` without its source still
+shows by itself. File nesting is on by default (Project view options, "File Nesting...").
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

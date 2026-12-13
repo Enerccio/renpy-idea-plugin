@@ -28,6 +28,13 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
 - The assets view plays music and sound effects: double-click or Space plays a sound, Space
   pauses, with Stop, the position and length, and a slider to seek. It plays through the SDK's
   Ren'Py, so every format the game uses (Opus, Ogg, MP3, FLAC, WAV) sounds as in the game.
+- Ren'Py Outline tool window: the game's init code in the order Ren'Py runs it (by priority,
+  then script and line, with `init offset`; optionally Ren'Py's own scripts too), and every label,
+  script by script in load order. Checked against the running Ren'Py's own list.
+- Documentation on hover, from the manual of the project's Ren'Py SDK: statements, screen language,
+  ATL, style and transform properties, `config.*`/`gui.*` variables and the `renpy.*` API in Python.
+  The game's own labels, screens, images and `define`s show their line and the `##` comment above.
+- In the Project view a compiled `.rpyc` folds under its `.rpy`, as one node.
 - Python in Ren'Py files: `renpy.` is Ren'Py's API (`renpy.exports`, as at runtime), so calls like
   `renpy.block_rollback()`, `renpy.rollback()` and `renpy.pause()` no longer read as "not callable"
   or unresolved, while `renpy.config` and the other modules still work. A variable set with

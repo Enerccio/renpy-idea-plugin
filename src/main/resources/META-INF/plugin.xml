@@ -101,6 +101,11 @@
                     factoryClass="com.github.enerccio.renpy.assets.RenpyAssetsToolWindowFactory"/>
         <toolWindow id="Ren'Py Story" anchor="right" icon="AllIcons.Toolwindows.ToolWindowHierarchy" doNotActivateOnStart="true"
                     factoryClass="com.github.enerccio.renpy.flow.RenpyFlowToolWindowFactory"/>
+        <lang.documentationProvider language="RenPy" implementationClass="com.github.enerccio.renpy.docs.RenpyDocumentationProvider"/>
+        <lang.documentationProvider language="Python" order="first" implementationClass="com.github.enerccio.renpy.docs.RenpyPythonDocumentationProvider"/>
+        <projectViewNestingRulesProvider implementation="com.github.enerccio.renpy.outline.RenpyFileNesting"/>
+        <toolWindow id="Ren'Py Outline" anchor="left" secondary="true" icon="AllIcons.Toolwindows.ToolWindowStructure" doNotActivateOnStart="true"
+                    factoryClass="com.github.enerccio.renpy.outline.RenpyOutlineToolWindowFactory"/>
         <localInspection language="RenPy" shortName="RenpyUnreachedLabel" groupName="Ren'Py"
                          displayName="Label nothing leads to" enabledByDefault="false" level="WEAK WARNING"
                          implementationClass="com.github.enerccio.renpy.flow.RenpyUnreachedLabelInspection"/>
