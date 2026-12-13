@@ -14,7 +14,10 @@ import com.intellij.psi.util.PsiTreeUtil
  * A block's text starts at its first statement, so its first line carries no indentation while
  * the following lines keep the block's full indentation ([baseIndent] columns).
  */
-class RenpyPythonCode(node: ASTNode) : ASTWrapperPsiElement(node), PsiLanguageInjectionHost {
+class RenpyPythonCode(node: ASTNode) : ASTWrapperPsiElement(node), PsiLanguageInjectionHost,
+    // Ren'Py's Python is the script's own code, not a fragment in another language: no tinted
+    // background (it covered whole blocks, from each line's indentation, and their last line break).
+    com.intellij.psi.impl.source.tree.injected.InjectionBackgroundSuppressor {
     /** `$ code` or a `define`/`default` value, rather than a block. */
     val isLine: Boolean get() = parent?.node?.elementType == RenpyElementTypes.PYTHON_LINE || isValue
 
