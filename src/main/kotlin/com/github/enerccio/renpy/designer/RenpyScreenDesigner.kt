@@ -287,6 +287,7 @@ class RenpyScreenDesigner(
                 variantNote(result.variants)?.let { status.text = it }
             }
             is RenpyScreenPreview.Failed -> showStatus(result.message, result.line, result.file)
+            is RenpyScreenPreview.SceneRendered -> {}
         }
         canvas.repaint()
     }
@@ -503,6 +504,9 @@ class RenpyScreenDesigner(
 
     /** The canvas the screen is drawn in. */
     val canvasComponent: JComponent get() = canvas
+
+    /** What the canvas draws (for tests). */
+    val canvasResult: RenpyScreenPreview.Rendered? get() = canvas.result
 
     /** The statement keyword of a widget's line (`textbutton`), for tooltips. */
     private fun statementOf(box: RenpyScreenPreview.Box): String {

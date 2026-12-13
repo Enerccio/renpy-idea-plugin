@@ -3,6 +3,7 @@ package com.github.enerccio.renpy
 import com.intellij.remoterobot.RemoteRobot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
@@ -1130,6 +1131,7 @@ class RenpyIdeUiTest {
         val header = lines.indexOfFirst { it.startsWith("screen main_menu") }
         val start = lines.indexOfFirst { it.trim().startsWith("textbutton _(\"Start\")") }
         assertTrue(header >= 0 && start >= 0)
+        roomForTheEditor()
         val designer = """
             var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${screens.js()}");
             var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
@@ -1170,11 +1172,13 @@ class RenpyIdeUiTest {
                 var p = d.pointOf(target);
                 var c = d.getCanvasComponent();
                 c.dispatchEvent(new java.awt.event.MouseEvent(c, java.awt.event.MouseEvent.MOUSE_CLICKED, java.lang.System.currentTimeMillis(), 0, p.x, p.y, 1, false));
-                String(ed.getEditor().getCaretModel().getLogicalPosition().line) + " " + String(d.getScreen()) + " " + d.boxesAtCaret().size();
+                var info = " | target " + target + " point " + p + " canvas " + c.getSize() + " boxes " + boxes.size() + " same " + (d.getLastResult() === d.getCanvasResult());
+                for (var i = 0; i < boxes.size(); i++) if (boxes.get(i).getX() <= target.getX() + target.getWidth() / 2 && boxes.get(i).getX() + boxes.get(i).getWidth() >= target.getX() + target.getWidth() / 2) info += "\n  " + boxes.get(i);
+                String(ed.getEditor().getCaretModel().getLogicalPosition().line) + " " + String(d.getScreen()) + " " + d.boxesAtCaret().size() + info;
                 """.trimIndent(),
                 edt = true,
             )
-            assertEquals("$start main_menu 1", clicked)
+            assertEquals(clicked, "$start main_menu 1", clicked.substringBefore(" | "))
 
             // A line added in the editor, not saved, is drawn with its line.
             js(
@@ -1490,6 +1494,104 @@ class RenpyIdeUiTest {
                 """.trimIndent(),
                 edt = true,
             )
+        }
+    }
+
+    /**
+     * The scene designer: `script.rpy` opens with a Scene view showing the scene at the caret as
+     * Ren'Py draws it; clicking Sylvie puts the caret on the `show` that showed her, dragging her
+     * writes her new position into that statement, and Ren'Py draws her there.
+     */
+    @Test
+    fun tue_sceneDesignerShowsTheSceneAtTheCaret() {
+        val script = projectDir!!.resolve("game/script.rpy")
+        val original = Files.readString(script)
+        val show = original.lines().indexOfFirst { it.trim() == "show sylvie green smile" }
+        assertTrue(show >= 0)
+        roomForTheEditor()
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${script.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed.getPreviewEditor();
+            function mouse(id, sx, sy) { var p = d.pointOf(sx, sy); var c = d.getCanvasComponent();
+              c.dispatchEvent(new java.awt.event.MouseEvent(c, id, java.lang.System.currentTimeMillis(), 0, p.x, p.y, 1, false, java.awt.event.MouseEvent.BUTTON1)); }
+            function sylvie() { var r = d.getLastResult(); if (r == null || !r.getSprites) return null;
+              var s = r.getSprites(); for (var i = 0; i < s.size(); i++) if (s.get(i).getTag() == "sylvie") return s.get(i); return null; }
+        """.trimIndent()
+        try {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${script.js()}");
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.closeFile(vf);
+                fem.openFile(vf, true);
+                var ed = fem.getSelectedEditor(vf);
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition($show, 4));
+                String(ed.getPreviewEditor().getName());
+                """.trimIndent(),
+                edt = true,
+            ).let { assertEquals("Scene", it) }
+
+            val shown = waitFor("the scene rendered", 180_000) {
+                js(
+                    """
+                    $designer
+                    var r = d.getLastResult(); var s = sylvie();
+                    r == null ? "" : !r.getSprites ? "failed: " + r.getMessage() : s == null ? "" :
+                        String(s.getName()) + " at " + Math.round(s.getPosX()) + " by line " + d.statementOf(s).getLine();
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+            assertEquals("sylvie green smile at 640 by line ${show + 1}", shown)
+
+            // A click on her (with the caret elsewhere) puts the caret on her statement.
+            val clicked = js(
+                """
+                $designer
+                ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(${show + 2}, 0));
+                mouse(java.awt.event.MouseEvent.MOUSE_PRESSED, 640, 300);
+                mouse(java.awt.event.MouseEvent.MOUSE_RELEASED, 640, 300);
+                String(ed.getEditor().getCaretModel().getLogicalPosition().line);
+                """.trimIndent(),
+                edt = true,
+            )
+            assertEquals("$show", clicked)
+
+            // Dragged 200 pixels left: the statement gets her position, and Ren'Py draws her there.
+            val written = js(
+                """
+                $designer
+                mouse(java.awt.event.MouseEvent.MOUSE_PRESSED, 640, 300);
+                mouse(java.awt.event.MouseEvent.MOUSE_DRAGGED, 540, 300);
+                mouse(java.awt.event.MouseEvent.MOUSE_RELEASED, 440, 300);
+                var doc = ed.getEditor().getDocument();
+                String(doc.getText().split("\n").slice($show, ${show + 2}).join("|"));
+                """.trimIndent(),
+                edt = true,
+            )
+            // 200 pixels of the screen, give or take the canvas's own (it is drawn scaled).
+            val position = Regex("""^    show sylvie green smile:\|        xpos (0\.\d+) ypos 1\.0$""").find(written)
+            assertNotNull(written, position)
+            val xpos = position!!.groupValues[1].toDouble()
+            assertEquals(440.0 / 1280, xpos, 0.004)
+            val moved = waitFor("her new place drawn", 60_000) {
+                js("$designer\nvar s = sylvie(); s != null && Math.round(s.getPosX()) != 640 ? String(s.getPosX()) : \"\";").takeIf { it.isNotEmpty() }
+            }
+            assertEquals(xpos * 1280, moved.toDouble(), 1.0)
+        } finally {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${script.js()}");
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf);
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().reloadFromDisk(doc);
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+            assertEquals(original, Files.readString(script))
         }
     }
 
@@ -1958,6 +2060,22 @@ class RenpyIdeUiTest {
     }
 
     /** Presses Stop on everything (destroyProcess, as the Stop button does) and checks the game is gone. */
+    /**
+     * Hides the tool windows earlier tests left open (run console, assets, outline…), whose sizes
+     * the IDE keeps across rounds: with them a designer's preview can shrink to a few pixels.
+     */
+    private fun roomForTheEditor() {
+        js(
+            """
+            var twm = com.intellij.openapi.wm.ToolWindowManager.getInstance(project);
+            var ids = twm.getToolWindowIds();
+            for (var i = 0; i < ids.length; i++) { var t = twm.getToolWindow(ids[i]); if (t != null && t.isVisible()) t.hide(null); }
+            "ok";
+            """.trimIndent(),
+            edt = true,
+        )
+    }
+
     private fun stopAll() {
         js("""var r = running(); for (var i = 0; i < r.length; i++) r[i].destroyProcess(); "ok";""", edt = true)
         waitFor("game process gone", 20_000) { gameProcesses().isEmpty().takeIf { it } }

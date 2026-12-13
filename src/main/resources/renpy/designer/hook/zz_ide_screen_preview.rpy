@@ -22,6 +22,13 @@
 #          `tree`: the screen's statements, {kind, label, file, line, props: [[name, expr, line]],
 #          children}, with `use`d screens' statements inside their `use`.
 #   {"op": "properties", "statement": "textbutton"} -> {"properties": [names]}
+#   {"op": "scene", "statements": [{"file", "line", "text"}, ...], "out", "language"}
+#       -> {"width", "height", "pixels", "pitch", "bytes", "masks",
+#           "sprites": [{"statement", "layer", "tag", "name", "x", "y", "w", "h", "posx", "posy"}]}
+#          Runs the `scene`/`show`/`hide` statements (as the script has them, blocks included) in a
+#          new context, in order, and renders the layers as they then are, at the time they start.
+#          A sprite's `statement` is the index of the one that last showed it; `posx`/`posy` is where
+#          its position (`xpos`/`ypos`, its anchor) is on the screen, in the screen's pixels.
 #   {"op": "quit"}
 # Any failure answers {"error": message, "file": f, "line": n} (the script line, when known).
 
@@ -339,6 +346,107 @@ init -1500 python:
                 "ms": [int(1000 * (t1 - t0)), int(1000 * (t2 - t1)), int(1000 * (t3 - t2))],
             }
 
+        def resolve(value, size):
+            """A position as Ren'Py has it (int pixels, float fraction, absolute, position) in pixels."""
+            if value is None:
+                return 0.0
+            if hasattr(value, "absolute") and hasattr(value, "relative"):
+                return float(value.absolute) + float(value.relative) * size
+            if type(value).__name__ == "absolute" or isinstance(value, int):
+                return float(value)
+            return float(value) * size
+
+        def scene(req):
+            # The screens rendered later are the main menu's as before: put back what this changes.
+            saved = (renpy.game.contexts, renpy.store.main_menu)
+            try:
+                return scene_in_context(req)
+            finally:
+                renpy.game.contexts, renpy.store.main_menu = saved
+
+        def scene_in_context(req):
+            if "language" in req:
+                set_language(req["language"])
+            renpy.game.contexts = [renpy.execution.Context(True)]
+            context = renpy.game.context()
+            # As the game's start does (`_start_store`): not in a menu.
+            context.info._menu = False
+            context.info._main_menu = False
+            renpy.store.main_menu = False
+            layers = renpy.config.layers
+
+            def shown():
+                rv = {}
+                for layer in layers:
+                    for e in context.scene_lists.layers.get(layer, []):
+                        if e.tag is not None:
+                            rv[(layer, e.tag)] = id(e.displayable)
+                return rv
+
+            owners = {}
+            for index, st in enumerate(req["statements"]):
+                del renpy.parser.parse_errors[:]
+                nodes = renpy.parser.parse(st["file"], st["text"], linenumber=st["line"])
+                if renpy.parser.parse_errors:
+                    message = renpy.parser.parse_errors[0].strip()
+                    del renpy.parser.parse_errors[:]
+                    return {"error": message, "file": st["file"], "line": st["line"]}
+                renpy.atl.compile_all()
+                before = shown()
+                try:
+                    for n in nodes or ():
+                        if type(n).__module__ == "renpy.ast" and type(n).__name__ in ("Show", "Scene", "Hide", "ShowLayer", "Camera"):
+                            n.execute()
+                except Exception as e:
+                    return {"error": "%s: %s" % (type(e).__name__, e), "file": st["file"], "line": st["line"]}
+                after = shown()
+                for key in list(owners):
+                    if key not in after:
+                        del owners[key]
+                for key, ident in after.items():
+                    if before.get(key) != ident:
+                        owners[key] = index
+
+            width, height = renpy.config.screen_width, renpy.config.screen_height
+            root = renpy.game.interface.compute_scene(context.scene_lists)[None]
+            r = renpy.display.render.render(root, width, height, 0, 0)
+            surf = renpy.display.draw.screenshot(r)
+            out = req["out"]
+            tmp = out + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(bytes(surf.get_buffer()))
+            os.replace(tmp, out)
+
+            # Where each shown displayable was drawn: the first render made of it.
+            drawn = {}
+
+            def walk(rr, x, y):
+                for d in getattr(rr, "render_of", None) or ():
+                    drawn.setdefault(id(d), (x, y, rr.width, rr.height))
+                for child, cx, cy, _focus, _main in rr.children:
+                    if isinstance(child, renpy.display.render.Render):
+                        walk(child, x + cx, y + cy)
+
+            walk(r, 0, 0)
+            sprites = []
+            for layer in layers:
+                for e in context.scene_lists.layers.get(layer, []):
+                    index = owners.get((layer, e.tag))
+                    where = drawn.get(id(e.displayable))
+                    if index is None or where is None:
+                        continue
+                    placement = e.displayable.get_placement()
+                    sprites.append({
+                        "statement": index, "layer": layer, "tag": e.tag, "name": " ".join(e.name or ()),
+                        "x": where[0], "y": where[1], "w": where[2], "h": where[3],
+                        "posx": resolve(placement[0], width), "posy": resolve(placement[1], height),
+                    })
+            return {
+                "width": width, "height": height, "sprites": sprites,
+                "pixels": list(surf.get_size()), "pitch": surf.get_pitch(),
+                "bytes": surf.get_bytesize(), "masks": list(surf.get_masks()),
+            }
+
         sock = socket.create_connection(("127.0.0.1", int(os.environ["RENPY_IDE_PREVIEW_PORT"])))
         reader = sock.makefile("r", encoding="utf-8")
         writer = sock.makefile("w", encoding="utf-8")
@@ -364,6 +472,8 @@ init -1500 python:
                     result = screens()
                 elif op == "render":
                     result = render(req)
+                elif op == "scene":
+                    result = scene(req)
                 elif op == "properties":
                     result = properties(req.get("statement", ""))
                 else:

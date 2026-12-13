@@ -74,6 +74,7 @@
         <editorNotificationProvider implementation="com.github.enerccio.renpy.decompile.RenpyDecompiledNotificationProvider"/>
         <fileEditorProvider implementation="com.github.enerccio.renpy.decompile.RenpyCompiledEditorProvider"/>
         <fileEditorProvider implementation="com.github.enerccio.renpy.designer.RenpyScreenDesignerProvider"/>
+        <fileEditorProvider implementation="com.github.enerccio.renpy.designer.RenpySceneDesignerProvider"/>
         <localInspection language="RenPy" shortName="RenpyUndefinedReference" groupName="Ren'Py"
                          displayName="Undefined label, screen, image or name" enabledByDefault="true" level="WARNING"
                          implementationClass="com.github.enerccio.renpy.inspection.RenpyUndefinedReferenceInspection"/>

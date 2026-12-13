@@ -434,6 +434,29 @@ once per SDK: documented objects by id (`config.name`, `renpy.pause`, `Character
 nesting, as `.js.map` under `.js`: one node, expandable. A `.rpyc` without its source still
 shows by itself. File nesting is on by default (Project view options, "File Nesting...").
 
+### 4.22 Scene designer (v0.13)
+
+A script with `scene`/`show` statements (and no screens, which have the screen designer) opens
+with a "Scene" view beside the editor (hidden at first). It shows the scene at the caret as the
+project's Ren'Py draws it.
+
+- **Which statements** (`RenpyScenePlan`): the `scene`, `show` and `hide` statements up to the
+  caret's line, from the last `scene`. Only the path to the caret counts: a statement inside a
+  block (an `if` or `menu` branch) is taken only when that block holds the caret, but labels'
+  own blocks are read in order, as the story falls through them. `show screen`/`hide screen` are
+  left out. Each is sent dedented, its ATL block included, with its line.
+- **Rendering** (the preview hook's `scene` request): in a new context (menu flags off, as the
+  game's start leaves them) each statement is parsed with `renpy.parser.parse` and only its
+  Show/Scene/Hide nodes run; then `interface.compute_scene` composes the layers, which are
+  rendered and saved like a screen. Each shown image reports the box it was drawn in (the first
+  render made of its displayable), its position point (`get_placement()`, resolved to pixels)
+  and the index of the statement that last showed its tag.
+- **Click** an image: the caret goes to its statement. The caret's statement's image is outlined.
+- **Drag** an image (not the background): its statement gets `xpos X ypos Y` (fractions of the
+  screen, three decimals) in its ATL block, which Ren'Py applies over the `at` list, so it wins
+  over `at left`. A block line that sets only the position is replaced; otherwise the line goes
+  first in the block, which is made if missing (after any `with` clause). One undo step.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

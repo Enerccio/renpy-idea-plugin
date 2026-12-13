@@ -25,6 +25,11 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   or iOS phone or tablet or a television (Ren'Py's screen variants, `variant "touch"` screens and
   the GUI's small-screen settings) and in any of the game's translations. If the caret's screen is
   defined for another variant, the status line says which device shows it.
+- Scene designer: a script with `scene` and `show` statements has a Scene view showing the scene
+  at the caret as the project's Ren'Py draws it: the background and the characters shown, with
+  their positions and transforms, as the statements on the way to the caret leave them (choices
+  and branches the caret is not in are left out). Click an image to go to the statement that
+  showed it; drag it to move it, which writes its position into the statement's ATL block.
 - The assets view plays music and sound effects: double-click or Space plays a sound, Space
   pauses, with Stop, the position and length, and a slider to seek. It plays through the SDK's
   Ren'Py, so every format the game uses (Opus, Ogg, MP3, FLAC, WAV) sounds as in the game.

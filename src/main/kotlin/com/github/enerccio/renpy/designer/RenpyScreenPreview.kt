@@ -96,6 +96,17 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     ) : Result
     data class Failed(val message: String, val file: String?, val line: Int?) : Result
 
+    /** An image of the scene: [statement] is the index of the statement that last showed it; [posX], [posY] its position point. */
+    data class Sprite(
+        val statement: Int, val layer: String, val tag: String, val name: String,
+        val x: Double, val y: Double, val width: Double, val height: Double, val posX: Double, val posY: Double,
+    )
+
+    data class SceneRendered(val image: BufferedImage, val width: Int, val height: Int, val sprites: List<Sprite>, val millis: Long) : Result
+
+    /** A statement for [scene]: [file] relative to the game's base, [line] 1-based, [text] dedented. */
+    data class SceneStatement(val file: String, val line: Int, val text: String)
+
     private inner class Server(val base: Path, val device: Device, val process: Process, val socket: Socket) {
         var variants: List<String> = emptyList()
         var languages: List<String> = emptyList()
@@ -223,6 +234,40 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             val tree = answer.get("tree")?.takeUnless { it.isJsonNull }?.asJsonObject?.let { node(it) }
             Rendered(image, answer.get("width").asInt, answer.get("height").asInt, boxes, answer.get("samples")?.asString.orEmpty(),
                 (System.nanoTime() - started) / 1_000_000, tree, server.variants, server.languages)
+        }
+    } catch (e: IOException) {
+        Failed(e.message ?: e.toString(), null, null)
+    }
+
+    /** Renders the scene [statements] (`scene`, `show`, `hide`) set up, run in order in a new context. */
+    suspend fun scene(base: Path, statements: List<SceneStatement>, device: Device = Device.DESKTOP, language: String? = null): Result = try {
+        call(base, device) { server ->
+            val out = dir.resolve("images").resolve(id(base) + "-scene-" + device.name.lowercase() + ".rgba")
+            Files.createDirectories(out.parent)
+            val started = System.nanoTime()
+            val answer = server.ask(JsonObject().apply {
+                addProperty("op", "scene")
+                addProperty("out", out.toString())
+                addProperty("language", language.orEmpty())
+                add("statements", com.google.gson.JsonArray().apply {
+                    statements.forEach { st ->
+                        add(JsonObject().apply { addProperty("file", st.file); addProperty("line", st.line); addProperty("text", st.text) })
+                    }
+                })
+            })
+            answer.get("error")?.takeUnless { it.isJsonNull }?.let {
+                return@call Failed(it.asString, answer.get("file")?.takeUnless { f -> f.isJsonNull }?.asString,
+                    answer.get("line")?.takeUnless { l -> l.isJsonNull }?.asInt)
+            }
+            val pixels = answer.getAsJsonArray("pixels")
+            val masks = answer.getAsJsonArray("masks").map { it.asLong }
+            val image = decode(Files.readAllBytes(out), pixels[0].asInt, pixels[1].asInt, answer.get("pitch").asInt, masks)
+            val sprites = answer.getAsJsonArray("sprites").map { e ->
+                val o = e.asJsonObject
+                Sprite(o.get("statement").asInt, o.get("layer").asString, o.get("tag").asString, o.get("name").asString,
+                    o.get("x").asDouble, o.get("y").asDouble, o.get("w").asDouble, o.get("h").asDouble, o.get("posx").asDouble, o.get("posy").asDouble)
+            }
+            SceneRendered(image, answer.get("width").asInt, answer.get("height").asInt, sprites, (System.nanoTime() - started) / 1_000_000)
         }
     } catch (e: IOException) {
         Failed(e.message ?: e.toString(), null, null)

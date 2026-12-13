@@ -2,6 +2,7 @@ package com.github.enerccio.renpy
 
 import com.github.enerccio.renpy.designer.RenpyScreenDesignerProvider
 import com.github.enerccio.renpy.designer.RenpyScreenPreview
+import com.github.enerccio.renpy.designer.RenpyScenePlan
 import com.github.enerccio.renpy.project.RenpyProjectSettings
 import com.github.enerccio.renpy.sdk.RenpyPythonSdkBridge
 import com.github.enerccio.renpy.sdk.RenpySdk
@@ -198,5 +199,42 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         assertTrue(provider.accept(project, fs.refreshAndFindFileByNioFile(base.resolve("game/screens.rpy"))!!))
         assertFalse(provider.accept(project, fs.refreshAndFindFileByNioFile(base.resolve("game/script.rpy"))!!))
         assertFalse(provider.accept(project, fs.refreshAndFindFileByNioFile(base.resolve("game/gui.rpy"))!!))
+    }
+
+    /** The scene a script sets up: images where Ren'Py puts them, each with the statement that showed it. */
+    fun testScene() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        copyTheQuestion(sdk)
+        val preview = RenpyScreenPreview.getInstance(project)
+        fun st(line: Int, text: String) = RenpyScreenPreview.SceneStatement("game/script.rpy", line, text)
+        fun sprites(vararg statements: RenpyScreenPreview.SceneStatement): RenpyScreenPreview.SceneRendered {
+            val r = blocking { preview.scene(base, statements.toList()) }
+            return r as? RenpyScreenPreview.SceneRendered ?: throw AssertionError(r.toString())
+        }
+
+        val plain = sprites(st(26, "scene bg uni"), st(31, "show sylvie green normal"))
+        assertEquals(listOf("bg:0", "sylvie:1"), plain.sprites.map { it.tag + ":" + it.statement })
+        val sylvie = plain.sprites[1]
+        // Ren'Py's default placement: centred, standing on the bottom of the screen.
+        assertEquals(640.0, sylvie.posX, 1.0)
+        assertEquals(720.0, sylvie.posY, 1.0)
+        assertEquals(720.0, sylvie.y + sylvie.height, 1.0)
+        assertEquals(640.0, sylvie.x + sylvie.width / 2, 1.0)
+
+        // A position written into the statement's block (what dragging writes) moves it, over `at`.
+        val moved = RenpyScenePlan.withPosition("show sylvie green normal at right", "", "0.25", "1.0")
+        val placed = sprites(st(26, "scene bg uni"), st(31, moved))
+        assertEquals(320.0, placed.sprites[1].posX, 1.0)
+        assertEquals(1.0, placed.sprites[1].posY / 720.0, 0.01)
+
+        // Showing the tag again makes the later statement its owner; hiding removes it.
+        assertEquals(2, sprites(st(26, "scene bg uni"), st(31, "show sylvie green normal"), st(55, "show sylvie green smile")).sprites[1].statement)
+        assertEquals(listOf("bg"), sprites(st(26, "scene bg uni"), st(31, "show sylvie green normal"), st(40, "hide sylvie")).sprites.map { it.tag })
+
+        // A broken statement is reported at its line.
+        val broken = blocking { preview.scene(base, listOf(st(26, "scene bg uni"), st(31, "show sylvie at"))) }
+        assertTrue(broken.toString(), broken is RenpyScreenPreview.Failed && broken.line == 31)
+        assertFalse(Files.exists(base.resolve("traceback.txt")))
     }
 }
