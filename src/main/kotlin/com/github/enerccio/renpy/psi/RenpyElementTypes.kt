@@ -63,6 +63,6 @@ object RenpyElementTypes {
 }
 
 object RenpyFileStubType : IStubFileElementType<PsiFileStub<RenpyFile>>("RENPY_FILE", RenpyLanguage) {
-    override fun getStubVersion(): Int = 8
+    override fun getStubVersion(): Int = 9
     override fun getExternalId(): String = "renpy.FILE"
 }
