@@ -231,7 +231,7 @@ class RenpyParser : PsiParser {
     // ---- statements ------------------------------------------------------------------------
 
     private fun parseStatement(ctx: Ctx, indent: Int) {
-        if (at(T.DOLLAR)) return parsePythonLine()
+        if (at(T.DOLLAR)) return parsePythonLine(storeNames = ctx != Ctx.SCREEN)
         when (ctx) {
             Ctx.SCRIPT -> parseScriptStatement(indent)
             Ctx.MENU -> parseMenuLine(indent)
@@ -305,11 +305,16 @@ class RenpyParser : PsiParser {
         parseGeneric(indent, Ctx.GENERIC)
     }
 
-    private fun parsePythonLine() {
+    /**
+     * `$ code`. With [storeNames], `$ name = ...` binds a store variable (as in a label), which every
+     * file's Python sees; in a screen it is the screen's own.
+     */
+    private fun parsePythonLine(storeNames: Boolean) {
         val m = b.mark()
         advance() // $
         val code = b.mark()
         inPython = true
+        if (storeNames && b.tokenType == T.IDENTIFIER) declarePythonName()
         consumeRestOfLine()
         inPython = false
         code.done(E.PYTHON_CODE)

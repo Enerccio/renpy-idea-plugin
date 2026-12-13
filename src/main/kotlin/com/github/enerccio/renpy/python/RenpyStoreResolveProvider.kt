@@ -30,7 +30,10 @@ import com.jetbrains.python.psi.types.TypeEvalContext
  *  1. a store name declared anywhere in the game or in the SDK's `renpy/common`: `define`,
  *     `default`, or a name bound in a `python` block of another file (as its Python element);
  *  2. a name of Ren'Py's default store (`renpy/defaultstore.py`): `Character`, `Dissolve`,
- *     `renpy`, `config` and everything `renpy.minstore` exports.
+ *     `config` and everything `renpy.minstore` exports;
+ *  3. `renpy` is Ren'Py's API, `renpy.exports`, as the store sees it at runtime
+ *     (`globals()["renpy"] = renpy.exports`); the package's modules Ren'Py copies into it
+ *     (`renpy.config`) come from [RenpyExportsMembersProvider].
  */
 class RenpyStoreResolveProvider : PyReferenceResolveProvider {
     override fun resolveName(element: PyQualifiedExpression, context: TypeEvalContext): List<RatedResolveResult> {
@@ -41,11 +44,22 @@ class RenpyStoreResolveProvider : PyReferenceResolveProvider {
         storeDeclarations(element, name).takeIf { it.isNotEmpty() }?.let { found ->
             return found.map { RatedResolveResult(RatedResolveResult.RATE_NORMAL, it) }
         }
+        if (name == "renpy") renpyApi(element)?.let { return it }
         val builtins = defaultStore(element)?.multiResolveName(name).orEmpty()
             .mapNotNull { it.element?.let { e -> RatedResolveResult(RatedResolveResult.RATE_LOW, e) } }
         if (builtins.isNotEmpty()) return builtins
         namedStore(element, name)?.let { return listOf(RatedResolveResult(RatedResolveResult.RATE_LOW, it)) }
         return runtimeStoreNames(element, name).map { RatedResolveResult(RatedResolveResult.RATE_LOW, it) }
+    }
+
+    /**
+     * `renpy` in the store: `renpy/exports/__init__.py` (Ren'Py 8.4+) or `renpy/exports.py`; null
+     * without the SDK's sources.
+     */
+    private fun renpyApi(element: PsiElement): List<RatedResolveResult>? {
+        val dir = defaultStore(element)?.containingDirectory ?: return null
+        val exports = dir.findSubdirectory("exports")?.findFile("__init__.py") ?: dir.findFile("exports.py") ?: return null
+        return listOf(RatedResolveResult(RatedResolveResult.RATE_NORMAL, exports))
     }
 
     /**

@@ -133,4 +133,66 @@ class RenpyPythonTest : BasePlatformTestCase() {
         val target = resolveIn(file, "_test")
         assertTrue("$target", target is PyTargetExpression && target.containingFile.name == "main.py")
     }
+
+    /**
+     * In the store `renpy` is Ren'Py's API, `renpy.exports` (defaultstore.py ends with
+     * `globals()["renpy"] = renpy.exports`), and Ren'Py copies the package's modules into it:
+     * `renpy.block_rollback` is the function, `renpy.config` the module.
+     */
+    fun testRenpyIsTheApi() {
+        myFixture.addFileToProject("renpy/__init__.py", "from . import config as config\nfrom . import rollback as rollback\n")
+        myFixture.addFileToProject("renpy/config.py", "developer = False\n")
+        myFixture.addFileToProject("renpy/rollback.py", "class Rollback(object):\n    pass\n")
+        myFixture.addFileToProject("renpy/exports/__init__.py",
+            "import renpy as renpy\nfrom renpy.exports.rollbackexports import (\n    block_rollback as block_rollback,\n    rollback as rollback,\n)\n")
+        myFixture.addFileToProject("renpy/exports/rollbackexports.py", "def block_rollback(purge=False):\n    pass\ndef rollback(force=False):\n    pass\n")
+        myFixture.addFileToProject("renpy/defaultstore.py", "import renpy\nglobals()[\"renpy\"] = renpy.exports\n")
+        val file = myFixture.addFileToProject("game/t.rpy",
+            "label start:\n    \$ renpy.block_rollback()\n    \$ renpy.rollback()\n    \$ d = renpy.config.developer\n    return\n")
+        val block = resolveIn(file, "block_rollback")
+        assertTrue("$block", block is PyFunction && block.containingFile.name == "rollbackexports.py")
+        val rollback = resolveIn(file, ".rollback()")
+        assertTrue("$rollback", rollback is PyFunction && rollback.name == "rollback")
+        val config = resolveIn(file, "config")
+        assertTrue("$config", config is PsiFile && config.name == "config.py")
+        myFixture.enableInspections(
+            com.jetbrains.python.inspections.unresolvedReference.PyUnresolvedReferencesInspection::class.java,
+            com.jetbrains.python.inspections.PyCallingNonCallableInspection::class.java,
+        )
+        myFixture.configureFromExistingVirtualFile(file.virtualFile)
+        val problems = myFixture.doHighlighting().filter { it.severity >= com.intellij.lang.annotation.HighlightSeverity.WEAK_WARNING }.map { it.description }
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    /** Before Ren'Py 8.4 `renpy.exports` was one module, `renpy/exports.py`. */
+    fun testRenpyIsTheApiInOlderSdks() {
+        myFixture.addFileToProject("renpy/__init__.py", "")
+        myFixture.addFileToProject("renpy/exports.py", "def pause(delay=None):\n    pass\n")
+        myFixture.addFileToProject("renpy/defaultstore.py", "import renpy\n")
+        val file = myFixture.addFileToProject("game/t.rpy", "label start:\n    \$ renpy.pause(1.0)\n    return\n")
+        val pause = resolveIn(file, "pause")
+        assertTrue("$pause", pause is PyFunction && pause.containingFile.name == "exports.py")
+    }
+
+    /** `$ game = Game()` in a label sets a store variable: other files' Python sees it. In a screen it is the screen's. */
+    fun testDollarAssignmentsAreStoreNames() {
+        myFixture.addFileToProject("game/a.rpy",
+            "init python:\n    class Game(object):\n        def __init__(self):\n            self.runner = None\n\nlabel start:\n    \$ game = Game()\n    return\n\nscreen s():\n    \$ local_only = 1\n    text \"x\"\n")
+        val file = myFixture.addFileToProject("game/b.rpy", "init python:\n    def crunner():\n        return game.runner\n    v = local_only\n")
+        val game = resolveIn(file, "game")
+        assertTrue("$game", game is PyTargetExpression && com.intellij.lang.injection.InjectedLanguageManager.getInstance(project).getTopLevelFile(game).name == "a.rpy")
+        val runner = resolveIn(file, ".runner")
+        assertTrue("$runner", runner is PyTargetExpression && runner.name == "runner")
+        assertNull(resolveIn(file, "local_only"))
+    }
+
+    /** A store variable from another file keeps its type for highlighting too, not only completion. */
+    fun testDefineMemberResolvesAcrossFiles() {
+        myFixture.addFileToProject("renpy/__init__.py", "")
+        myFixture.addFileToProject("renpy/minstore.py", "class Character(object):\n    def __init__(self, name, **kw):\n        self.name = name\n    def predict(self, what):\n        pass\n")
+        myFixture.addFileToProject("renpy/defaultstore.py", "from renpy.minstore import *\n")
+        myFixture.addFileToProject("game/characters.rpy", "define e = Character(\"Eileen\", color=\"#c8ffc8\")\n")
+        val file = myFixture.addFileToProject("game/script.rpy", "label start:\n    \$ e.predict(1)\n")
+        assertNotNull(resolveIn(file, ".predict"))
+    }
 }

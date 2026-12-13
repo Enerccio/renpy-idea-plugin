@@ -148,6 +148,8 @@
     </extensions>
 
     <extensions defaultExtensionNs="Pythonid">
+        <pyModuleMembersProvider implementation="com.github.enerccio.renpy.python.RenpyExportsMembersProvider"/>
+        <typeProvider implementation="com.github.enerccio.renpy.python.RenpyStoreTypeProvider"/>
         <pyReferenceResolveProvider implementation="com.github.enerccio.renpy.python.RenpyStoreResolveProvider"/>
         <breakpointHandler implementation="com.github.enerccio.renpy.debug.RenpyPythonBreakpointHandlerFactory"/>
         <breakpointHandler implementation="com.github.enerccio.renpy.debug.RenpyStatementBreakpointHandlerFactory"/>

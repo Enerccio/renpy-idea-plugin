@@ -25,6 +25,11 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   or iOS phone or tablet or a television (Ren'Py's screen variants, `variant "touch"` screens and
   the GUI's small-screen settings) and in any of the game's translations. If the caret's screen is
   defined for another variant, the status line says which device shows it.
+- Python in Ren'Py files: `renpy.` is Ren'Py's API (`renpy.exports`, as at runtime), so calls like
+  `renpy.block_rollback()`, `renpy.rollback()` and `renpy.pause()` no longer read as "not callable"
+  or unresolved, while `renpy.config` and the other modules still work. A variable set with
+  `$ name = ...` in a label is a store variable every file's Python sees, and store variables from
+  other files keep their type (`game.runner`, `e.predict`). Python blocks have no tinted background.
 - On Linux the screen preview no longer opens a game window on the desktop: it renders offscreen,
   needs no display, and falls back to a window only where that cannot start.
 - The screen preview runs the game's `default` statements, so screens that use defaulted variables
