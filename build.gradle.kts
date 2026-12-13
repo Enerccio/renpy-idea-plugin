@@ -133,6 +133,8 @@ intellijPlatformTesting {
                     ) + if (uiBackground) listOf("-Dapple.awt.UIElement=true") else emptyList()
                 }
                 if (uiBackground) environment("SDL_MAC_BACKGROUND_APP", "1")
+                // Tests are silent: the games they run and the assets view's player.
+                environment("SDL_AUDIODRIVER", "dummy")
                 providers.gradleProperty("openProject").orNull?.let { args(it) }
             }
             plugins {
@@ -143,6 +145,11 @@ intellijPlatformTesting {
 }
 
 tasks {
+    test {
+        // The audio player's tests are silent.
+        environment("SDL_AUDIODRIVER", "dummy")
+    }
+
     // ./gradlew runIde -PopenProject=/path/to/game opens that folder in the sandbox IDE.
     runIde {
         providers.gradleProperty("openProject").orNull?.let { args(it) }

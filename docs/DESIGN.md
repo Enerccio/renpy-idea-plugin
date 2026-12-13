@@ -360,6 +360,35 @@ desktop (checked under X11, which KDE's Wayland session also gives SDL through X
   sees no game window.
 - Windows: not checked yet; SDL's offscreen driver needs EGL, which Windows usually lacks.
 
+### 4.18 Assets view: playing music and sounds (v0.13)
+
+The Audio tab plays the game's sounds: double-click, Enter or Space plays the selected one, Space
+again pauses and resumes, the toolbar has Play/Pause and Stop, and under the list a bar shows the
+track, its position and length and seeks with a slider. The playing row is marked.
+
+- **Decoding with Ren'Py itself.** Java plays only WAV; games ship Opus, Ogg Vorbis, MP3, FLAC.
+  Rather than bundle four decoders, the plugin plays through the SDK's Ren'Py, so every format the
+  game can play is heard as in the game, with no new libraries.
+- Ren'Py's sound module (`renpy.audio.renpysound`) imports from the SDK's Python, but driven
+  alone it ends every track at once (state "ended", no error): it needs setup only a running Ren'Py
+  does. So the player is a Ren'Py command, `ide_audio_player`, in a tiny game of the plugin's own
+  (`renpy/audio/player`, copied to the IDE's system directory). It never starts the display (no
+  window; `SDL_MAC_BACKGROUND_APP`, and on Linux `SDL_VIDEODRIVER=offscreen`, as for the
+  preview) and loads nothing of the user's game. It starts in about 1.7 s.
+- Inside it: an execution context (music cannot play during the init phase),
+  `renpy.audio.audio.init()`, and the `music` channel. A file is played as
+  `AudioData(bytes, path)`, because Ren'Py's loader only finds files inside the game it runs.
+  Its loop calls `renpy.audio.audio.periodic()` about 20 times a second, as Ren'Py's interaction
+  loop does; seeking uses `renpysound.seek` on the channel.
+- The service `RenpyAudioPlayer` talks to it as the preview does (JSON lines over a loopback
+  socket, since stdout is not reliable on Windows), one process per project, started on first use,
+  stopped after 10 minutes with nothing playing and with the project. The view polls the state four
+  times a second while something plays.
+- Tests are silent: the build gives the unit tests and the UI-test IDE `SDL_AUDIODRIVER=dummy`,
+  with which Ren'Py still decodes and advances. `RenpyAudioPlayerTest` (play, position, duration,
+  pause, seek, Ogg, stop, a missing file, a track that ends) and the UI test
+  `tga_assetsAudioPlays`.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

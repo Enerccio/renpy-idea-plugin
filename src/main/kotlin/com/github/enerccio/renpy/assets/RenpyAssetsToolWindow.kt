@@ -86,13 +86,20 @@ abstract class RenpyAssetListView<T : Any>(protected val project: Project, priva
     protected abstract fun reference(item: T): String
     protected abstract fun summary(shown: Int, total: Int): String
 
+    /** Actions a kind of asset adds to the toolbar, after Refresh and Copy. */
+    protected open fun extraActions(): List<com.intellij.openapi.actionSystem.AnAction> = emptyList()
+
+    /** Above the count at the bottom: a view's own controls. */
+    protected val footer = JPanel(BorderLayout())
+
     init {
         val top = JPanel(BorderLayout())
         top.add(filter, BorderLayout.CENTER)
         val center = JPanel(BorderLayout())
         center.add(top, BorderLayout.NORTH)
         center.add(JBScrollPane(list), BorderLayout.CENTER)
-        center.add(status, BorderLayout.SOUTH)
+        footer.add(status, BorderLayout.SOUTH)
+        center.add(footer, BorderLayout.SOUTH)
         setContent(center)
 
         val group = DefaultActionGroup()
@@ -104,6 +111,7 @@ abstract class RenpyAssetListView<T : Any>(protected val project: Project, priva
                 list.selectedValue?.let { CopyPasteManager.getInstance().setContents(StringSelection(reference(it))) }
             }
         })
+        extraActions().forEach { group.add(it) }
         val toolbar = ActionManager.getInstance().createActionToolbar("RenpyAssets", group, true)
         toolbar.targetComponent = this
         setToolbar(toolbar.component)
@@ -218,6 +226,20 @@ class RenpyImagesView(project: Project) : RenpyAssetListView<RenpyImageAsset>(pr
 }
 
 class RenpyAudioView(project: Project) : RenpyAssetListView<RenpyAudioAsset>(project, "Copy play Statement") {
+    private val player get() = RenpyAudioPlayer.getInstance(project)
+
+    /** The track playing (or paused), its place and length: under the list. */
+    private val nowPlaying = JBLabel().apply { border = JBUI.Borders.empty(2, 8) }
+    private val slider = javax.swing.JSlider(0, 1000, 0).apply { isEnabled = false }
+    private var updatingSlider = false
+    private val ticker = javax.swing.Timer(250) { poll() }
+    private var polling = false
+    private var lastMode: Triple<String?, Boolean, Boolean>? = null
+
+    /** What the player said last (null before anything played). */
+    @Volatile var playerState: RenpyAudioPlayer.State? = null
+        private set
+
     init {
         list.cellRenderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(list: JList<*>, value: Any?, index: Int, selected: Boolean, focus: Boolean): Component {
@@ -227,11 +249,35 @@ class RenpyAudioView(project: Project) : RenpyAssetListView<RenpyAudioAsset>(pro
                 val name = asset.audioName?.let { "audio.${esc(it)}" } ?: esc(asset.path)
                 val size = "%.1f KB".format(asset.file.length / 1024.0)
                 text = "<html><b>$name</b><br><span$gray>${esc(asset.path)} · $size</span></html>"
-                icon = AllIcons.FileTypes.Any_type
+                val state = playerState
+                icon = when {
+                    state?.file != asset.file.path -> AllIcons.FileTypes.Any_type
+                    state.paused -> AllIcons.Actions.Pause
+                    else -> AllIcons.Actions.Execute
+                }
                 border = JBUI.Borders.empty(3, 6)
                 return this
             }
         }
+        footer.add(JPanel(BorderLayout()).apply {
+            add(nowPlaying, BorderLayout.NORTH)
+            add(slider, BorderLayout.CENTER)
+            border = JBUI.Borders.emptyTop(2)
+        }, BorderLayout.CENTER)
+        slider.addChangeListener {
+            if (updatingSlider || slider.valueIsAdjusting) return@addChangeListener
+            val state = playerState ?: return@addChangeListener
+            if (state.playing && state.duration > 0) run { player.seek(slider.value / 1000.0 * state.duration) }
+        }
+        list.addKeyListener(object : KeyAdapter() {
+            override fun keyPressed(e: KeyEvent) {
+                if (e.keyCode == KeyEvent.VK_SPACE) {
+                    togglePlay()
+                    e.consume()
+                }
+            }
+        })
+        show(null)
     }
 
     override fun load(): List<RenpyAudioAsset> = RenpyAssets.audio(project)
@@ -239,9 +285,110 @@ class RenpyAudioView(project: Project) : RenpyAssetListView<RenpyAudioAsset>(pro
     override fun reference(item: RenpyAudioAsset) = "play music ${RenpyAssets.audioReference(item)}"
     override fun summary(shown: Int, total: Int) = if (shown == total) "$total sounds" else "$shown of $total sounds"
 
-    /** Sound files are not edited here: show the file in the Project view. */
-    override fun open(item: RenpyAudioAsset) {
-        ProjectView.getInstance(project).select(null, item.file, true)
+    override fun extraActions(): List<com.intellij.openapi.actionSystem.AnAction> = listOf(
+        object : DumbAwareAction("Play / Pause", "Play the selected sound (Space), or pause what plays", AllIcons.Actions.Execute) {
+            override fun actionPerformed(e: AnActionEvent) = togglePlay()
+            override fun update(e: AnActionEvent) {
+                val state = playerState
+                val playingSelected = state != null && state.playing && !state.paused && (list.selectedValue == null || list.selectedValue.file.path == state.file)
+                e.presentation.icon = if (playingSelected) AllIcons.Actions.Pause else AllIcons.Actions.Execute
+                e.presentation.text = if (playingSelected) "Pause" else "Play"
+                e.presentation.isEnabled = list.selectedValue != null || state?.playing == true
+            }
+            override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+        },
+        object : DumbAwareAction("Stop", "Stop playing", AllIcons.Actions.Suspend) {
+            override fun actionPerformed(e: AnActionEvent) = stopPlaying()
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabled = playerState?.playing == true
+            }
+            override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+        },
+    )
+
+    /** Double-click and Enter play the sound. */
+    override fun open(item: RenpyAudioAsset) = play(item)
+
+    /** Plays [item] from its start. */
+    fun play(item: RenpyAudioAsset) {
+        val path = java.nio.file.Path.of(item.file.path)
+        run { player.play(path) }
+    }
+
+    /** Space and the Play button: the selected sound plays, or what plays pauses and resumes. */
+    fun togglePlay() {
+        val state = playerState
+        val selected = list.selectedValue
+        when {
+            selected != null && (state == null || state.file != selected.file.path) -> play(selected)
+            state?.playing == true && state.paused -> run { player.resume() }
+            state?.playing == true -> run { player.pause() }
+            selected != null -> play(selected)
+        }
+    }
+
+    fun stopPlaying() = run { player.stop() }
+
+    /** Asks the player off the EDT, then shows what it says. */
+    private fun run(request: suspend () -> RenpyAudioPlayer.State) {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val state = kotlinx.coroutines.runBlocking { request() }
+            ApplicationManager.getApplication().invokeLater({ show(state) }, ModalityState.any())
+        }
+    }
+
+    private fun poll() {
+        if (polling) return
+        polling = true
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val state = try {
+                kotlinx.coroutines.runBlocking { player.state() }
+            } finally {
+                polling = false
+            }
+            ApplicationManager.getApplication().invokeLater({ show(state) }, ModalityState.any())
+        }
+    }
+
+    private fun show(state: RenpyAudioPlayer.State?) {
+        playerState = state
+        if (state?.error != null) {
+            nowPlaying.foreground = com.intellij.ui.JBColor.RED
+            nowPlaying.text = state.error.lines().first()
+            nowPlaying.toolTipText = state.error
+        } else {
+            nowPlaying.foreground = UIUtil.getContextHelpForeground()
+            nowPlaying.toolTipText = null
+            nowPlaying.text = if (state == null || !state.playing) "Double-click or press Space to play a sound"
+            else "${if (state.paused) "Paused" else "Playing"}: ${state.file!!.substringAfterLast('/').substringAfterLast('\\')}  " +
+                "${time(state.position)} / ${time(state.duration)}"
+        }
+        updatingSlider = true
+        try {
+            slider.isEnabled = state?.playing == true && state.duration > 0
+            slider.value = if (state != null && state.duration > 0) (state.position / state.duration * 1000).toInt().coerceIn(0, 1000) else 0
+        } finally {
+            updatingSlider = false
+        }
+        // Polls while something plays; stops when it ended.
+        if (state?.playing == true && !state.paused) ticker.start() else ticker.stop()
+        list.repaint()
+        // The toolbar's Play/Pause follows the state (when it changes), not only the user's activity.
+        val mode = Triple(state?.file, state?.playing == true, state?.paused == true)
+        if (mode != lastMode) {
+            lastMode = mode
+            com.intellij.ide.ActivityTracker.getInstance().inc()
+        }
+    }
+
+    private fun time(seconds: Double): String {
+        val s = seconds.toInt().coerceAtLeast(0)
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    override fun dispose() {
+        ticker.stop()
+        super.dispose()
     }
 }
 

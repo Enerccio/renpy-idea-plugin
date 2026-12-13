@@ -975,6 +975,59 @@ class RenpyIdeUiTest {
         }
     }
 
+    /**
+     * The Audio tab plays The Question's music with Ren'Py's own player (silent: the test IDE has
+     * SDL's dummy audio driver): the position advances, pause holds it, stop ends it.
+     */
+    @Test
+    fun tga_assetsAudioPlays() {
+        val view = """
+            var f = K("com.github.enerccio.renpy.assets.RenpyAssetsToolWindowFactory").getField("Companion").get(null);
+            var audio = f.audioView(project);
+            function state() { var s = audio == null ? null : audio.getPlayerState(); return s == null ? "none" : (s.getError() != null ? "error " + s.getError() : (s.getFile() == null ? "stopped" : (s.getPaused() ? "paused " : "playing ") + s.getPosition() + " " + s.getDuration())); }
+        """.trimIndent()
+        js(
+            """
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(new java.lang.Runnable({ run: function () {
+                com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py Assets").activate(null);
+            } }), com.intellij.openapi.application.ModalityState.nonModal());
+            "";
+            """.trimIndent(),
+        )
+        waitFor("the audio list", 60_000) {
+            js("$view\n(audio != null && audio.items().size() > 0) ? 'ok' : '';", edt = true).takeIf { it == "ok" }
+        }
+        try {
+            // Space on the selected track plays it.
+            js(
+                """
+                $view
+                var items = audio.items(); var i = 0;
+                for (var k = 0; k < items.size(); k++) if (String(items.get(k).getPath()).indexOf("illurock.opus") >= 0) i = k;
+                audio.getList().setSelectedIndex(i);
+                audio.togglePlay();
+                'ok';
+                """.trimIndent(),
+                edt = true,
+            )
+            val playing = waitFor("playing", 90_000) {
+                js("$view\nstate();", edt = true).takeIf { it.startsWith("playing") && it.split(" ")[1].toDouble() > 0.5 || it.startsWith("error") }
+            }
+            assertTrue(playing, playing.startsWith("playing"))
+            assertEquals(28, playing.split(" ")[2].toDouble().toInt())
+
+            js("$view\naudio.togglePlay(); 'ok';", edt = true)
+            val paused = waitFor("paused", 30_000) { js("$view\nstate();", edt = true).takeIf { it.startsWith("paused") } }
+            Thread.sleep(700)
+            assertEquals(paused, js("$view\nstate();", edt = true))
+
+            js("$view\naudio.stopPlaying(); 'ok';", edt = true)
+            waitFor("stopped", 30_000) { js("$view\nstate();", edt = true).takeIf { it == "stopped" } }
+        } finally {
+            js("$view\nif (audio != null) audio.stopPlaying(); 'ok';", edt = true)
+        }
+    }
+
     /** The "Ren'Py Assets" tool window lists The Question's images, with thumbnails, and its music. */
     @Test
     fun tg_assetsToolWindow() {

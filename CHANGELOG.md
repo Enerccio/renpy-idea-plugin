@@ -25,6 +25,9 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   or iOS phone or tablet or a television (Ren'Py's screen variants, `variant "touch"` screens and
   the GUI's small-screen settings) and in any of the game's translations. If the caret's screen is
   defined for another variant, the status line says which device shows it.
+- The assets view plays music and sound effects: double-click or Space plays a sound, Space
+  pauses, with Stop, the position and length, and a slider to seek. It plays through the SDK's
+  Ren'Py, so every format the game uses (Opus, Ogg, MP3, FLAC, WAV) sounds as in the game.
 - Python in Ren'Py files: `renpy.` is Ren'Py's API (`renpy.exports`, as at runtime), so calls like
   `renpy.block_rollback()`, `renpy.rollback()` and `renpy.pause()` no longer read as "not callable"
   or unresolved, while `renpy.config` and the other modules still work. A variable set with
