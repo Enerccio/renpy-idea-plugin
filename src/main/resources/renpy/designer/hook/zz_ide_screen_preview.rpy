@@ -36,6 +36,10 @@ init -1500 python:
         import traceback
 
         renpy.game.contexts = [renpy.execution.Context(True)]
+        # A preview never changes the game's saved state: picking a language here would otherwise
+        # become the player's language preference, saved with the game's persistent data.
+        renpy.config.save_persistent = False
+        sys.modules["renpy.persistent"].should_save_persistent = False
         if os.environ.get("SDL_VIDEODRIVER") == "offscreen":
             # No window (Linux): SDL's offscreen "screen" is 1024x768, and Ren'Py would shrink its
             # window to fit it. Report a screen the game's size fits in, so it renders at full size.

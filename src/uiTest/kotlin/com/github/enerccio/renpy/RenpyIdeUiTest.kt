@@ -1831,7 +1831,8 @@ class RenpyIdeUiTest {
             )
             val setup = try {
                 waitFor("new project set up", 300_000) {
-                    projectSetup(base).takeIf { it.contains("pending=false") && it.contains("python=bundled") }
+                    // The setup's last step opens script.rpy; it reads the flag first, so wait for the end.
+                    projectSetup(base).takeIf { it.contains("pending=false") && it.contains("python=bundled") && it.contains("open=script.rpy") }
                 }
             } catch (e: AssertionError) {
                 println("new project, not set up: " + projectSetup(base))

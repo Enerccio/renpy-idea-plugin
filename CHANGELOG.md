@@ -33,6 +33,8 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   or unresolved, while `renpy.config` and the other modules still work. A variable set with
   `$ name = ...` in a label is a store variable every file's Python sees, and store variables from
   other files keep their type (`game.runner`, `e.predict`). Python blocks have no tinted background.
+- The screen designer's preview no longer saves the game's data: picking a language in the
+  designer made that the game's own language the next time it ran.
 - On Linux the screen preview no longer opens a game window on the desktop: it renders offscreen,
   needs no display, and falls back to a window only where that cannot start.
 - The screen preview runs the game's `default` statements, so screens that use defaulted variables

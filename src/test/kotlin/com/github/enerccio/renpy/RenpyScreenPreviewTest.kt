@@ -161,6 +161,15 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         assertFalse(english.contentEquals(pixels(french)))
         assertTrue(english.contentEquals(pixels(blocking { preview.render(base, "main_menu", "", null, null) })))
         assertFalse(Files.exists(base.resolve("traceback.txt")))
+        // The language picked is the preview's own: none of the game's data is saved, so the
+        // game does not start in French next time.
+        preview.stopAll()
+        Files.createDirectories(base.resolve("game/saves"))
+        Files.deleteIfExists(base.resolve("game/saves/persistent"))
+        blocking { preview.render(base, "main_menu", "", null, null, language = "french") }
+        preview.stopAll()
+        Thread.sleep(2000)
+        assertFalse(Files.exists(base.resolve("game/saves/persistent")))
     }
 
     fun testAChangedFileRestartsThePreview() {
