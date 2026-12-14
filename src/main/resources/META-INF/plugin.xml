@@ -105,6 +105,8 @@
         <lang.documentationProvider language="RenPy" implementationClass="com.github.enerccio.renpy.docs.RenpyDocumentationProvider"/>
         <lang.documentationProvider language="Python" order="first" implementationClass="com.github.enerccio.renpy.docs.RenpyPythonDocumentationProvider"/>
         <projectViewNestingRulesProvider implementation="com.github.enerccio.renpy.outline.RenpyFileNesting"/>
+        <toolWindow id="Ren'Py ATL" anchor="bottom" icon="AllIcons.Actions.Execute" doNotActivateOnStart="true"
+                    factoryClass="com.github.enerccio.renpy.designer.RenpyAtlToolWindowFactory"/>
         <toolWindow id="Ren'Py Outline" anchor="left" secondary="true" icon="AllIcons.Toolwindows.ToolWindowStructure" doNotActivateOnStart="true"
                     factoryClass="com.github.enerccio.renpy.outline.RenpyOutlineToolWindowFactory"/>
         <localInspection language="RenPy" shortName="RenpyUnreachedLabel" groupName="Ren'Py"

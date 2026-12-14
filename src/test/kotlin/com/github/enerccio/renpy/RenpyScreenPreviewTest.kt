@@ -237,4 +237,57 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         assertTrue(broken.toString(), broken is RenpyScreenPreview.Failed && broken.line == 31)
         assertFalse(Files.exists(base.resolve("traceback.txt")))
     }
+
+    /** ATL over time: frames until nothing moves, a request going on from the last, a `repeat` that never ends. */
+    fun testAtlFrames() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        copyTheQuestion(sdk)
+        val preview = RenpyScreenPreview.getInstance(project)
+        fun st(line: Int, text: String) = RenpyScreenPreview.SceneStatement("game/script.rpy", line, text)
+        fun frames(key: String, defs: List<RenpyScreenPreview.SceneStatement>, sts: List<RenpyScreenPreview.SceneStatement>, start: Double, count: Int): RenpyScreenPreview.AtlFrames {
+            val r = blocking { preview.atl(base, key, defs, sts, start, count, 20, 320) }
+            return r as? RenpyScreenPreview.AtlFrames ?: throw AssertionError(r.toString())
+        }
+        fun same(a: java.awt.image.BufferedImage, b: java.awt.image.BufferedImage): Boolean =
+            a.width == b.width && a.height == b.height && (0 until a.height).all { y -> (0 until a.width).all { x -> a.getRGB(x, y) == b.getRGB(x, y) } }
+
+        val slide = listOf(st(26, "scene bg uni"), st(31, "show sylvie green normal:\n    xalign 0.0\n    linear 1.0 xalign 1.0"))
+        val all = frames("slide", emptyList(), slide, 0.0, 60)
+        // It moves for a second, then stands still: 21 frames at 20 a second.
+        assertTrue(all.done)
+        assertEquals(1.0, all.end!!, 0.051)
+        assertEquals(21, all.frames.size)
+        assertEquals(320, all.frames[0].width)
+        assertEquals(180, all.frames[0].height)
+        assertFalse(same(all.frames[0], all.frames[10]))
+        // It ends as the block's last state shown still.
+        val right = frames("right", emptyList(), listOf(st(26, "scene bg uni"), st(31, "show sylvie green normal:\n    xalign 1.0")), 0.0, 5)
+        assertTrue(right.done)
+        assertEquals(1, right.frames.size)
+        assertTrue(same(right.frames[0], all.frames.last()))
+
+        // Asked in two parts, the second goes on from the first.
+        val first = frames("parts", emptyList(), slide, 0.0, 5)
+        assertFalse(first.done)
+        val second = frames("parts", emptyList(), slide, 0.25, 5)
+        assertTrue(same(second.frames[0], all.frames[5]))
+        assertTrue(same(second.frames[4], all.frames[9]))
+
+        // A transform (as the editor has it) on the sample image: `repeat` never ends.
+        val bounce = st(3, "transform ide_test_bounce:\n    yoffset 0\n    easein 0.5 yoffset -100\n    easeout 0.5 yoffset 0\n    repeat")
+        val sample = listOf(RenpyScreenPreview.SceneStatement("<ide>", 1, "scene ide_atl_background"),
+            RenpyScreenPreview.SceneStatement("<ide>", 1, "show ide_atl_sample at ide_test_bounce"))
+        val bounced = frames("bounce", listOf(bounce), sample, 0.0, 30)
+        assertFalse(bounced.done)
+        assertEquals(30, bounced.frames.size)
+        assertFalse(same(bounced.frames[0], bounced.frames[10]))
+        assertTrue(same(bounced.frames[0], bounced.frames[20]))
+
+        // A broken transform is reported at its line.
+        val broken = blocking { preview.atl(base, "broken", listOf(st(7, "transform ide_test_broken:\n    xpos (0.5")), sample, 0.0, 5, 20, 320) }
+        assertTrue(broken.toString(), broken is RenpyScreenPreview.Failed && broken.line == 7)
+        assertFalse(Files.exists(base.resolve("traceback.txt")))
+    }
+
 }

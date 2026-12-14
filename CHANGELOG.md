@@ -30,6 +30,11 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   their positions and transforms, as the statements on the way to the caret leave them (choices
   and branches the caret is not in are left out). Click an image to go to the statement that
   showed it; drag it to move it, which writes its position into the statement's ATL block.
+- ATL preview: a "Ren'Py ATL" tool window plays the animation at the caret, as the project's
+  Ren'Py draws it: a `transform` (on a silhouette, or on an image picked by name), an `image`
+  with an ATL block, or the scene at a line of a label with its `show` blocks and `at`
+  transforms. It plays for as long as the animation moves (up to 8 seconds), with a timeline to
+  scrub and Loop. Edits show without saving; clicking the picture goes to the animation's line.
 - The assets view plays music and sound effects: double-click or Space plays a sound, Space
   pauses, with Stop, the position and length, and a slider to seek. It plays through the SDK's
   Ren'Py, so every format the game uses (Opus, Ogg, MP3, FLAC, WAV) sounds as in the game.

@@ -287,7 +287,7 @@ class RenpyScreenDesigner(
                 variantNote(result.variants)?.let { status.text = it }
             }
             is RenpyScreenPreview.Failed -> showStatus(result.message, result.line, result.file)
-            is RenpyScreenPreview.SceneRendered -> {}
+            is RenpyScreenPreview.SceneRendered, is RenpyScreenPreview.AtlFrames -> {}
         }
         canvas.repaint()
     }

@@ -1596,6 +1596,108 @@ class RenpyIdeUiTest {
     }
 
     /**
+     * The ATL preview: a transform typed into `script.rpy` (not saved) plays on a silhouette and
+     * on an image picked by name, for as long as it lasts; in a label, the scene at the caret
+     * plays, an ATL block on a `show` included; a click on the picture goes to its line.
+     */
+    @Test
+    fun tuf_atlPreviewPlaysTheAnimationAtTheCaret() {
+        val script = projectDir!!.resolve("game/script.rpy")
+        val original = Files.readString(script)
+        val show = original.lines().indexOfFirst { it.trim() == "show sylvie green normal" }
+        assertTrue(show >= 0)
+        roomForTheEditor()
+        val view = """
+            var tw = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py ATL");
+            var view = tw.getContentManager().getContent(0).getComponent();
+            var editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedTextEditor();
+            function find(c, type) { if (c instanceof type) return c; if (c.getComponents) { var cs = c.getComponents(); for (var i = 0; i < cs.length; i++) { var r = find(cs[i], type); if (r != null) return r; } } return null; }
+            function edit(at, text, caretLine, caretColumn) {
+              app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project, new java.lang.Runnable({ run: function () { editor.getDocument().insertString(at, text); } }));
+                editor.getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(caretLine, caretColumn));
+              } }));
+            }
+        """.trimIndent()
+        fun rendered(after: Int): String = waitFor("an animation rendered", 180_000) {
+            js(
+                """
+                $view
+                var p = view.getPlan();
+                (p != null && view.getRenders() > $after && view.getComplete()) ?
+                    String(p.getKind() + " " + view.getFrames().size() + " " + view.getEnds() + " " + view.getError()) : "";
+                """.trimIndent(),
+            ).takeIf { it.isNotEmpty() }
+        }
+        fun renders(): Int = js("$view\nString(view.getRenders());").toInt()
+        try {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${script.js()}");
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.closeFile(vf);
+                fem.openTextEditor(new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, vf, 0), true);
+                com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py ATL").show(null);
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            var before = renders()
+            js(
+                """
+                $view
+                edit(0, "transform ide_hop:\n    xalign 0.1 yalign 1.0\n    easein 0.5 yoffset -150\n    easeout 0.5 yoffset 0\n    linear 1.0 xalign 0.9\n\n", 2, 8);
+                "ok";
+                """.trimIndent(),
+            )
+            // Two seconds at 20 frames a second, then still.
+            assertEquals("TRANSFORM 41 true null", rendered(before))
+
+            before = renders()
+            js("$view\nvar f = find(view, com.intellij.ui.components.JBTextField); f.setText('sylvie green smile'); f.postActionEvent(); 'ok';", edt = true)
+            assertEquals("TRANSFORM 41 true null", rendered(before))
+            assertEquals("show sylvie green smile at ide_hop", js("$view\nString(view.getPlan().getStatements().get(1).getText());"))
+            js("$view\nvar f = find(view, com.intellij.ui.components.JBTextField); f.setText(''); f.postActionEvent(); 'ok';", edt = true)
+
+            // In the label: the scene at the caret, with a block typed on Sylvie's show.
+            before = renders()
+            val line = show + 6
+            js(
+                """
+                $view
+                edit(editor.getDocument().getLineEndOffset($line), ":\n        xalign 0.0\n        linear 1.5 xalign 0.7", ${line + 3}, 4);
+                "ok";
+                """.trimIndent(),
+            )
+            assertEquals("SCENE 31 true null", rendered(before))
+            val navigated = js(
+                """
+                $view
+                editor.getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(0, 0));
+                view.navigate();
+                String(editor.getCaretModel().getLogicalPosition().line);
+                """.trimIndent(),
+                edt = true,
+            )
+            assertEquals("$line", navigated)
+        } finally {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${script.js()}");
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf);
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().reloadFromDisk(doc);
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                    com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py ATL").hide(null);
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+            assertEquals(original, Files.readString(script))
+        }
+    }
+
+    /**
      * The SDK's standard library is compiled only; with CPython's sources installed the debugger
      * steps from a game script into `json.dumps` and stops at a breakpoint set in `json/encoder.py`.
      */

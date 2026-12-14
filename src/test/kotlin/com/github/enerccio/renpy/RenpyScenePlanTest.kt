@@ -1,5 +1,6 @@
 package com.github.enerccio.renpy
 
+import com.github.enerccio.renpy.designer.RenpyAtlPlan
 import com.github.enerccio.renpy.designer.RenpyScenePlan
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
@@ -59,5 +60,54 @@ class RenpyScenePlanTest : BasePlatformTestCase() {
             RenpyScenePlan.withPosition("show eileen:\n        linear 1.0 xpos 0.8", "    ", "0.3", "1.0"))
         assertEquals("0.31", RenpyScenePlan.fraction(396.8, 1280))
         assertEquals("1.0", RenpyScenePlan.fraction(720.0, 720))
+    }
+
+    /** What the ATL preview animates: the transform, the image or the scene at the caret. */
+    fun testAtlPlan() {
+        val text = """
+            transform bounce(height=100):
+                yoffset 0
+                easein 0.5 yoffset -height
+                repeat
+            init:
+                transform slide:
+                    xalign 0.0
+                    linear 1.0 xalign 1.0
+            image eileen wave:
+                "eileen happy"
+                pause 0.5
+                "eileen vhappy"
+                repeat
+            image bg room = "room.png"
+            label start:
+                scene bg room
+                show eileen happy at bounce
+                "Hi."
+        """.trimIndent() + "\n"
+        val file = myFixture.configureByText("script.rpy", text)
+        fun plan(marker: String, sample: String = RenpyAtlPlan.SAMPLE) = RenpyAtlPlan.at(file, text.indexOf(marker), "game/script.rpy", sample)
+
+        val bounce = plan("easein")!!
+        assertEquals(RenpyAtlPlan.Kind.TRANSFORM, bounce.kind)
+        assertEquals("transform bounce", bounce.title)
+        assertEquals(listOf("1: transform bounce(height=100):\n    yoffset 0\n    easein 0.5 yoffset -height\n    repeat"),
+            bounce.definitions.map { "${it.line}: ${it.text}" })
+        assertEquals(listOf("scene ide_atl_background", "show ide_atl_sample at bounce"), bounce.statements.map { it.text })
+        assertEquals("show eileen happy at bounce", plan("easein", "eileen happy")!!.statements.last().text)
+
+        // Indented in an `init` block, dedented.
+        assertEquals("transform slide:\n    xalign 0.0\n    linear 1.0 xalign 1.0", plan("linear 1.0")!!.definitions.single().text)
+
+        val wave = plan("pause 0.5")!!
+        assertEquals(RenpyAtlPlan.Kind.IMAGE, wave.kind)
+        assertEquals(9, wave.definitions.single().line)
+        assertEquals("show eileen wave", wave.statements.last().text)
+        // An image without a block has nothing to animate.
+        assertNull(plan("= \"room.png\""))
+
+        val scene = plan("\"Hi.\"")!!
+        assertEquals(RenpyAtlPlan.Kind.SCENE, scene.kind)
+        assertEquals(listOf(16 to "scene bg room", 17 to "show eileen happy at bounce"), scene.statements.map { it.line to it.text })
+        assertTrue(scene.definitions.isEmpty())
     }
 }

@@ -48,7 +48,7 @@ object RenpyScenePlan {
     }
 
     /** The statement's text with its own indentation taken off every line. */
-    private fun dedent(e: PsiElement, text: String): String {
+    internal fun dedent(e: PsiElement, text: String): String {
         val start = e.textRange.startOffset
         val indent = start - (text.lastIndexOf('\n', start - 1) + 1)
         return e.text.trimEnd().lines().mapIndexed { i, l ->

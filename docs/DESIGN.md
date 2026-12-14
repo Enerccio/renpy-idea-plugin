@@ -457,6 +457,30 @@ project's Ren'Py draws it.
   over `at left`. A block line that sets only the position is replaced; otherwise the line goes
   first in the block, which is made if missing (after any `with` clause). One undo step.
 
+### 4.23 ATL preview (v0.13)
+
+The "Ren'Py ATL" tool window (bottom) plays the animation at the caret of the script being
+edited, as the project's Ren'Py draws it (`RenpyAtlPlan`):
+
+- in a `transform`: the transform on an image, `show <image> at <name>` (the image is picked by
+  name in the tool window; by default Ren'Py's own `Placeholder` silhouette, `ide_atl_sample`), on
+  a plain background (`ide_atl_background`);
+- in an `image` with an ATL block: `show <name>`;
+- elsewhere in a label: the scene there, with the statements of the scene designer (4.22).
+
+The definition is sent as the editor has it: the hook runs its `transform`/`image` node (in the
+init phase, as at load; the parser wraps both in an `init` node), so edits show without saving.
+
+**Frames** (the hook's `atl` request): the scene is set up as for the scene designer, and its
+root rendered at t = 0, 1/20, 2/20 … s with `interface.interact_time` fixed and
+`interface.frame_time` = that time plus t (the layers give each image its time from these), then
+scaled to 480 pixels wide. While a frame renders, `renpy.display.render.redraw` is replaced by
+a recorder: when nothing asks to be drawn again, nothing moves any more, and the animation ends
+there. Frames come a second at a time (a request with the same key that starts where the last
+ended goes on with the same displayables) and play as they come, up to 8 seconds (`repeat`
+goes on for ever). A timeline scrubs; Loop starts again after a second. Clicking the picture
+goes to the line the animation comes from.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

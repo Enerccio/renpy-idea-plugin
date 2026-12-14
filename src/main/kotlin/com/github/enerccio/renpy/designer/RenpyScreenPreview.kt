@@ -104,6 +104,12 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
 
     data class SceneRendered(val image: BufferedImage, val width: Int, val height: Int, val sprites: List<Sprite>, val millis: Long) : Result
 
+    /**
+     * Frames of an animation, [fps] a second from where the request started; [done]: nothing
+     * moves after the last one (at [end] seconds).
+     */
+    data class AtlFrames(val frames: List<BufferedImage>, val done: Boolean, val end: Double?, val millis: Long) : Result
+
     /** A statement for [scene]: [file] relative to the game's base, [line] 1-based, [text] dedented. */
     data class SceneStatement(val file: String, val line: Int, val text: String)
 
@@ -268,6 +274,53 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
                     o.get("x").asDouble, o.get("y").asDouble, o.get("w").asDouble, o.get("h").asDouble, o.get("posx").asDouble, o.get("posy").asDouble)
             }
             SceneRendered(image, answer.get("width").asInt, answer.get("height").asInt, sprites, (System.nanoTime() - started) / 1_000_000)
+        }
+    } catch (e: IOException) {
+        Failed(e.message ?: e.toString(), null, null)
+    }
+
+    /**
+     * [count] frames of the scene [statements] set up, from [start] seconds, [fps] a second, [width]
+     * pixels wide, after the `transform`/`image` statements of [definitions] run (the images
+     * `ide_atl_sample` and `ide_atl_background` exist for them). The same [key] as the last call,
+     * starting where it ended, goes on with the same animation.
+     */
+    suspend fun atl(
+        base: Path, key: String, definitions: List<SceneStatement>, statements: List<SceneStatement>,
+        start: Double, count: Int, fps: Int, width: Int, device: Device = Device.DESKTOP,
+    ): Result = try {
+        call(base, device) { server ->
+            val out = dir.resolve("images").resolve(id(base) + "-atl-" + device.name.lowercase() + ".rgba")
+            Files.createDirectories(out.parent)
+            val started = System.nanoTime()
+            fun list(items: List<SceneStatement>) = com.google.gson.JsonArray().apply {
+                items.forEach { st -> add(JsonObject().apply { addProperty("file", st.file); addProperty("line", st.line); addProperty("text", st.text) }) }
+            }
+            val answer = server.ask(JsonObject().apply {
+                addProperty("op", "atl")
+                addProperty("key", key)
+                add("definitions", list(definitions))
+                add("statements", list(statements))
+                addProperty("start", start)
+                addProperty("count", count)
+                addProperty("fps", fps)
+                addProperty("width", width)
+                addProperty("out", out.toString())
+            })
+            answer.get("error")?.takeUnless { it.isJsonNull }?.let {
+                return@call Failed(it.asString, answer.get("file")?.takeUnless { f -> f.isJsonNull }?.asString,
+                    answer.get("line")?.takeUnless { l -> l.isJsonNull }?.asInt)
+            }
+            val n = answer.get("frames").asInt
+            val w = answer.get("width").asInt
+            val h = answer.get("height").asInt
+            val pitch = answer.get("pitch").asInt
+            val masks = answer.getAsJsonArray("masks").map { it.asLong }
+            val bytes = Files.readAllBytes(out)
+            val size = answer.get("size").asInt
+            val frames = (0 until n).map { i -> decode(bytes.copyOfRange(i * size, (i + 1) * size), w, h, pitch, masks) }
+            AtlFrames(frames, answer.get("done").asBoolean, answer.get("end")?.takeUnless { it.isJsonNull }?.asDouble,
+                (System.nanoTime() - started) / 1_000_000)
         }
     } catch (e: IOException) {
         Failed(e.message ?: e.toString(), null, null)

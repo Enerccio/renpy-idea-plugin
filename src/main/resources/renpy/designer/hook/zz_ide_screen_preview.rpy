@@ -29,6 +29,15 @@
 #          new context, in order, and renders the layers as they then are, at the time they start.
 #          A sprite's `statement` is the index of the one that last showed it; `posx`/`posy` is where
 #          its position (`xpos`/`ypos`, its anchor) is on the screen, in the screen's pixels.
+#   {"op": "atl", "key", "definitions": [{"file", "line", "text"}], "statements": [...], "start",
+#    "count", "fps", "width", "out"}
+#       -> {"frames", "width", "height", "pitch", "size" (bytes a frame), "masks", "done", "end"}
+#          The scene of `statements` (as for "scene") over time: frames `count` from `start` (in
+#          seconds, `fps` a second), scaled to `width`, one after the other in `out`. First the
+#          `transform` and `image` statements of `definitions` run (as the script has them), and
+#          the images `ide_atl_sample` (a silhouette) and `ide_atl_background` exist. A request
+#          with the `key` of the last one, starting where it ended, goes on with the same
+#          displayables. `done`: nothing moves any more (from `end`, seconds).
 #   {"op": "quit"}
 # Any failure answers {"error": message, "file": f, "line": n} (the script line, when known).
 
@@ -447,6 +456,137 @@ init -1500 python:
                 "bytes": surf.get_bytesize(), "masks": list(surf.get_masks()),
             }
 
+        ATL_BASE = 100000.0
+        atl_session = {"key": None, "root": None, "next": None}
+
+        def atl_build(req):
+            # Images and transforms are defined as at load time: in the init phase.
+            context = renpy.game.context()
+            init_phase = context.init_phase
+            context.init_phase = True
+            try:
+                return atl_define(req) or atl_scene(req)
+            finally:
+                context.init_phase = init_phase
+
+        def atl_define(req):
+            renpy.exports.image("ide_atl_sample", renpy.store.Placeholder(base="girl", text="sample"))
+            renpy.exports.image("ide_atl_background", renpy.display.imagelike.Solid("#9aa7b4"))
+            for st in req.get("definitions", ()):
+                del renpy.parser.parse_errors[:]
+                nodes = renpy.parser.parse(st["file"], st["text"], linenumber=st["line"])
+                if renpy.parser.parse_errors:
+                    message = renpy.parser.parse_errors[0].strip()
+                    del renpy.parser.parse_errors[:]
+                    return {"error": message, "file": st["file"], "line": st["line"]}
+                renpy.atl.compile_all()
+                # (`transform` and `image` come wrapped in an `init` node.)
+                def definitions(nodes):
+                    for n in nodes or ():
+                        if type(n).__module__ != "renpy.ast":
+                            continue
+                        if type(n).__name__ == "Init":
+                            for d in definitions(n.block):
+                                yield d
+                        elif type(n).__name__ in ("Transform", "Image") and getattr(n, "atl", None) is not None:
+                            yield n
+                try:
+                    for n in definitions(nodes):
+                        n.execute()
+                except Exception as e:
+                    return {"error": "%s: %s" % (type(e).__name__, e), "file": st["file"], "line": st["line"]}
+            return None
+
+        def atl_scene(req):
+            saved = (renpy.game.contexts, renpy.store.main_menu)
+            try:
+                renpy.game.contexts = [renpy.execution.Context(True)]
+                context = renpy.game.context()
+                context.info._menu = False
+                context.info._main_menu = False
+                renpy.store.main_menu = False
+                for st in req["statements"]:
+                    del renpy.parser.parse_errors[:]
+                    nodes = renpy.parser.parse(st["file"], st["text"], linenumber=st["line"])
+                    if renpy.parser.parse_errors:
+                        message = renpy.parser.parse_errors[0].strip()
+                        del renpy.parser.parse_errors[:]
+                        return {"error": message, "file": st["file"], "line": st["line"]}
+                    renpy.atl.compile_all()
+                    try:
+                        for n in nodes or ():
+                            if type(n).__module__ == "renpy.ast" and type(n).__name__ in ("Show", "Scene", "Hide", "ShowLayer", "Camera"):
+                                n.execute()
+                    except Exception as e:
+                        return {"error": "%s: %s" % (type(e).__name__, e), "file": st["file"], "line": st["line"]}
+                return renpy.game.interface.compute_scene(context.scene_lists)[None]
+            finally:
+                renpy.game.contexts, renpy.store.main_menu = saved
+
+        def atl(req):
+            if "language" in req:
+                set_language(req["language"])
+            start = float(req.get("start", 0.0))
+            fps = float(req.get("fps", 20.0))
+            count = int(req.get("count", 1))
+            if atl_session["key"] != req.get("key") or atl_session["next"] is None or abs(atl_session["next"] - start) > 1e-6:
+                atl_session["key"] = None
+                root = atl_build(req)
+                if isinstance(root, dict):
+                    return root
+                atl_session.update(key=req.get("key"), root=root, next=start)
+            root = atl_session["root"]
+            width, height = renpy.config.screen_width, renpy.config.screen_height
+            ow = max(16, min(width, int(req.get("width", 640))))
+            oh = max(9, int(round(height * ow / float(width))))
+            interface = renpy.game.interface
+            saved_times = (interface.interact_time, interface.frame_time)
+            render_module = renpy.display.render
+            real_redraw = render_module.redraw
+            requested = []
+
+            def redraw(d, when):
+                requested.append(when)
+
+            out = req["out"]
+            tmp = out + ".tmp"
+            frames = 0
+            done = False
+            end = None
+            pitch, masks, size = 0, [], 0
+            render_module.redraw = redraw
+            try:
+                interface.interact_time = ATL_BASE
+                with open(tmp, "wb") as f:
+                    for i in range(count):
+                        t = start + i / fps
+                        del requested[:]
+                        interface.frame_time = ATL_BASE + t
+                        r = renpy.display.render.render(root, width, height, t, t)
+                        surf = renpy.display.draw.screenshot(r)
+                        small = renpy.display.scale.smoothscale(surf, (ow, oh))
+                        data = bytes(small.get_buffer())
+                        size = len(data)
+                        f.write(data)
+                        pitch, masks = small.get_pitch(), list(small.get_masks())
+                        frames += 1
+                        if not requested:
+                            done = True
+                            end = t
+                            break
+                os.replace(tmp, out)
+            except Exception as e:
+                atl_session["key"] = None
+                return {"error": "%s: %s" % (type(e).__name__, e)}
+            finally:
+                render_module.redraw = real_redraw
+                interface.interact_time, interface.frame_time = saved_times
+            atl_session["next"] = start + frames / fps
+            if done:
+                atl_session["key"] = None
+                renpy.display.render.free_memory()
+            return {"frames": frames, "width": ow, "height": oh, "pitch": pitch, "size": size, "masks": masks, "done": done, "end": end}
+
         sock = socket.create_connection(("127.0.0.1", int(os.environ["RENPY_IDE_PREVIEW_PORT"])))
         reader = sock.makefile("r", encoding="utf-8")
         writer = sock.makefile("w", encoding="utf-8")
@@ -474,6 +614,8 @@ init -1500 python:
                     result = render(req)
                 elif op == "scene":
                     result = scene(req)
+                elif op == "atl":
+                    result = atl(req)
                 elif op == "properties":
                     result = properties(req.get("statement", ""))
                 else:
