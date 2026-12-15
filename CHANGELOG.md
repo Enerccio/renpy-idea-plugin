@@ -35,6 +35,13 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   with an ATL block, or the scene at a line of a label with its `show` blocks and `at`
   transforms. It plays for as long as the animation moves (up to 8 seconds), with a timeline to
   scrub and Loop. Edits show without saving; clicking the picture goes to the animation's line.
+- The ATL window plays transitions: on a `with` statement (or a `with` clause) it plays the
+  transition from the scene the game last showed to the new one, as Ren'Py does. Its ◀ and ▶
+  buttons step through a label's `scene`, `show`, `hide` and `with` statements.
+- Imagemap editor: in the screen designer, drag in a selected `imagemap` to draw a hotspot;
+  drag a selected `hotspot` (or `hotbar`) to move it, its corner to resize it.
+- Breakpoints in ATL: a breakpoint on an ATL line (`linear`, `function`, `pause`, `repeat`…)
+  stops the game when that statement starts, with the transform's properties in view.
 - The assets view plays music and sound effects: double-click or Space plays a sound, Space
   pauses, with Stop, the position and length, and a slider to seek. It plays through the SDK's
   Ren'Py, so every format the game uses (Opus, Ogg, MP3, FLAC, WAV) sounds as in the game.

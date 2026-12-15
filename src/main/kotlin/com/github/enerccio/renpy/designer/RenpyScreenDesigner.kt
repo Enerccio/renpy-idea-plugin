@@ -21,6 +21,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
@@ -483,6 +484,10 @@ class RenpyScreenDesigner(
     /** Moves the selected statement's widget [box] by [dx], [dy] (virtual pixels), in its script. */
     fun moveSelected(dx: Double, dy: Double, box: RenpyScreenPreview.Box? = selectedBoxes().firstOrNull()) {
         val node = structure.selected ?: return
+        if (node.kind in HOTSPOTS) {
+            structure.reshapeHotspot(node, dx.roundToInt(), dy.roundToInt(), 0, 0, "move ${node.kind}")
+            return
+        }
         val r = lastResult as? RenpyScreenPreview.Rendered ?: return
         val b = box ?: return
         val changes = RenpyScreenLayout.move(node.properties, dx, dy, RenpyScreenLayout.Area(b.width, b.height), parentArea(node, b, r),
@@ -493,14 +498,35 @@ class RenpyScreenDesigner(
     /** Resizes the selected statement's widget [box] by [dw], [dh] (virtual pixels), in its script. */
     fun resizeSelected(dw: Double, dh: Double, box: RenpyScreenPreview.Box? = selectedBoxes().firstOrNull()) {
         val node = structure.selected ?: return
+        if (node.kind in HOTSPOTS) {
+            structure.reshapeHotspot(node, 0, 0, dw.roundToInt(), dh.roundToInt(), "resize ${node.kind}")
+            return
+        }
         val r = lastResult as? RenpyScreenPreview.Rendered ?: return
         val b = box ?: return
         val changes = RenpyScreenLayout.resize(node.properties, dw, dh, RenpyScreenLayout.Area(b.width, b.height), parentArea(node, b, r))
         structure.applyLayout(node, "resize ${node.kind}", changes)
     }
 
+    /**
+     * Adds a hotspot to the selected `imagemap` ([box] the imagemap's widget): the rectangle from
+     * ([x1], [y1]) to ([x2], [y2]) in the screen's virtual pixels, any two corners.
+     */
+    fun drawHotspot(x1: Double, y1: Double, x2: Double, y2: Double, box: RenpyScreenPreview.Box? = selectedBoxes().firstOrNull()): Boolean {
+        val node = structure.selected?.takeIf { it.kind == "imagemap" } ?: return false
+        val b = box ?: return false
+        val left = (minOf(x1, x2) - b.x).roundToInt().coerceAtLeast(0)
+        val top = (minOf(y1, y2) - b.y).roundToInt().coerceAtLeast(0)
+        val width = abs(x2 - x1).roundToInt().coerceAtLeast(1)
+        val height = abs(y2 - y1).roundToInt().coerceAtLeast(1)
+        return structure.insert(node, null, listOf("hotspot ($left, $top, $width, $height) action NullAction()"), "add hotspot")
+    }
+
     /** Where [box]'s centre is drawn in the canvas (UI tests click there). */
     fun pointOf(box: RenpyScreenPreview.Box): java.awt.Point? = canvas.pointOf(box)
+
+    /** Where the point [x], [y] of the screen (virtual pixels) is drawn in the canvas. */
+    fun pointAt(x: Double, y: Double): java.awt.Point? = canvas.pointAt(x, y)
 
     /** The canvas the screen is drawn in. */
     val canvasComponent: JComponent get() = canvas
@@ -523,7 +549,7 @@ class RenpyScreenDesigner(
         private var hover: RenpyScreenPreview.Box? = null
 
         /** A drag of a selected widget: moving it, or its bottom right corner. */
-        private inner class Drag(val box: RenpyScreenPreview.Box, val resize: Boolean, val startX: Int, val startY: Int) {
+        private inner class Drag(val box: RenpyScreenPreview.Box, val resize: Boolean, val startX: Int, val startY: Int, val draw: Boolean = false) {
             var dx = 0
             var dy = 0
             var moved = false
@@ -565,8 +591,10 @@ class RenpyScreenDesigner(
                         }
                     }
                     val (x, y) = toScreen(e.x, e.y) ?: return
+                    // In a selected imagemap, a drag draws a new hotspot (an imagemap is rarely moved).
+                    val draws = structure.selected?.kind == "imagemap"
                     selectedBoxes().lastOrNull { x >= it.x && y >= it.y && x < it.x + it.width && y < it.y + it.height }
-                        ?.let { drag = Drag(it, resize = false, e.x, e.y) }
+                        ?.let { drag = Drag(it, resize = false, e.x, e.y, draw = draws) }
                 }
 
                 override fun mouseDragged(e: MouseEvent) {
@@ -583,8 +611,13 @@ class RenpyScreenDesigner(
                     repaint()
                     if (!d.moved) return
                     dragged = true
-                    val scale = placement(result ?: return).third
-                    if (d.resize) resizeSelected(d.dx / scale, d.dy / scale, d.box) else moveSelected(d.dx / scale, d.dy / scale, d.box)
+                    val r = result ?: return
+                    val scale = placement(r).third
+                    if (d.draw) {
+                        val (x1, y1) = toScreen(d.startX, d.startY) ?: return
+                        val (x2, y2) = toScreen(d.startX + d.dx, d.startY + d.dy) ?: (x1 + d.dx / scale to y1 + d.dy / scale)
+                        drawHotspot(x1, y1, x2, y2, d.box)
+                    } else if (d.resize) resizeSelected(d.dx / scale, d.dy / scale, d.box) else moveSelected(d.dx / scale, d.dy / scale, d.box)
                 }
 
                 override fun mouseClicked(e: MouseEvent) {
@@ -626,6 +659,12 @@ class RenpyScreenDesigner(
             return java.awt.Point((ox + (b.x + b.width / 2) * scale).toInt(), (oy + (b.y + b.height / 2) * scale).toInt())
         }
 
+        fun pointAt(x: Double, y: Double): java.awt.Point? {
+            val r = result ?: return null
+            val (ox, oy, scale) = placement(r)
+            return java.awt.Point((ox + x * scale).roundToInt(), (oy + y * scale).roundToInt())
+        }
+
         fun toScreen(px: Int, py: Int): Pair<Double, Double>? {
             val r = result ?: return null
             val (ox, oy, scale) = placement(r)
@@ -661,7 +700,10 @@ class RenpyScreenDesigner(
                 }
                 drag?.takeIf { it.moved }?.let { d ->
                     val r2 = rect(d.box)
-                    val ghost = if (d.resize) java.awt.geom.Rectangle2D.Double(r2.x, r2.y, maxOf(1.0, r2.width + d.dx), maxOf(1.0, r2.height + d.dy))
+                    val ghost = if (d.draw) java.awt.geom.Rectangle2D.Double(
+                        minOf(d.startX, d.startX + d.dx).toDouble(), minOf(d.startY, d.startY + d.dy).toDouble(), abs(d.dx).toDouble(), abs(d.dy).toDouble(),
+                    )
+                    else if (d.resize) java.awt.geom.Rectangle2D.Double(r2.x, r2.y, maxOf(1.0, r2.width + d.dx), maxOf(1.0, r2.height + d.dy))
                     else java.awt.geom.Rectangle2D.Double(r2.x + d.dx, r2.y + d.dy, r2.width, r2.height)
                     g2.color = Color(255, 160, 0)
                     g2.stroke = BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(5f, 4f), 0f)
@@ -695,6 +737,8 @@ class RenpyScreenDesigner(
     companion object {
         /** Statements whose block holds widgets but that draw nothing themselves. */
         private val BLOCKS = setOf("if", "elif", "else", "for")
+        /** Statements whose rectangle is their argument: `hotspot (x, y, w, h)`. */
+        private val HOTSPOTS = setOf("hotspot", "hotbar")
         private const val DEFAULT_LANGUAGE = "Game's own"
         private val VARIANT = Regex("^[ \\t]+variant[ \\t]+[\"']([A-Za-z0-9_]+)[\"']")
 

@@ -134,6 +134,14 @@ class RenpyAtlView(private val project: Project, private val toolWindow: ToolWin
             toolTipText = "Render again"
             addActionListener { forced = true; request() }
         }
+        val back = JButton(AllIcons.Actions.Back).apply {
+            toolTipText = "The label's previous scene, show, hide or with statement"
+            addActionListener { step(false) }
+        }
+        val forward = JButton(AllIcons.Actions.Forward).apply {
+            toolTipText = "The label's next scene, show, hide or with statement (its transition plays)"
+            addActionListener { step(true) }
+        }
         loop.addActionListener { PropertiesComponent.getInstance().setValue(LOOP_KEY, loop.isSelected, true) }
         sample.addActionListener {
             PropertiesComponent.getInstance(project).setValue(SAMPLE_KEY, sample.text.trim(), "")
@@ -143,6 +151,8 @@ class RenpyAtlView(private val project: Project, private val toolWindow: ToolWin
         bar.add(play)
         bar.add(restart)
         bar.add(refresh)
+        bar.add(back)
+        bar.add(forward)
         bar.add(loop)
         bar.add(JBLabel("Image:").apply { border = JBUI.Borders.emptyLeft(8) })
         bar.add(sample)
@@ -260,7 +270,8 @@ class RenpyAtlView(private val project: Project, private val toolWindow: ToolWin
             var startAt = 0.0
             val started = System.currentTimeMillis()
             while (true) {
-                val result = preview.atl(base, key, steps(p.definitions), steps(p.statements), startAt, FPS, FPS, WIDTH)
+                val result = preview.atl(base, key, steps(p.definitions), steps(p.statements), startAt, FPS, FPS, WIDTH,
+                    transition = p.transition, old = p.old)
                 if (gen != generation) return@launch
                 when (result) {
                     is RenpyScreenPreview.AtlFrames -> {
@@ -332,6 +343,35 @@ class RenpyAtlView(private val project: Project, private val toolWindow: ToolWin
         canvas.repaint()
     }
 
+    /**
+     * Steps through the label at the caret: puts the caret on its next (or previous) `scene`,
+     * `show`, `hide` or `with` statement, which then plays. False when there is none.
+     */
+    fun step(forward: Boolean): Boolean {
+        val editor = currentEditor() ?: return false
+        val documents = PsiDocumentManager.getInstance(project)
+        documents.commitDocument(editor.document)
+        val psi = documents.getPsiFile(editor.document) ?: return false
+        val document = editor.document
+        val caretLine = editor.caretModel.logicalPosition.line
+        val target = ReadAction.compute<Int?, RuntimeException> {
+            val leaf = psi.findElementAt(editor.caretModel.offset.coerceIn(0, (document.textLength - 1).coerceAtLeast(0)))
+            val label = generateSequence(com.intellij.psi.util.PsiTreeUtil.getParentOfType(leaf, com.github.enerccio.renpy.psi.RenpyDeclaration::class.java)) {
+                com.intellij.psi.util.PsiTreeUtil.getParentOfType(it, com.github.enerccio.renpy.psi.RenpyDeclaration::class.java)
+            }.firstOrNull { it.kind == com.github.enerccio.renpy.psi.RenpyDeclKind.LABEL } ?: psi
+            val lines = com.intellij.psi.util.PsiTreeUtil.collectElements(label) { it.node?.elementType in STEPS }
+                .filter { !SCREEN.containsMatchIn(it.text) }
+                .map { document.getLineNumber(it.textRange.startOffset) }
+                .distinct().sorted()
+            if (forward) lines.firstOrNull { it > caretLine } else lines.lastOrNull { it < caretLine }
+        } ?: return false
+        val text = document.charsSequence.subSequence(document.getLineStartOffset(target), document.getLineEndOffset(target))
+        editor.caretModel.moveToLogicalPosition(LogicalPosition(target, text.indexOfFirst { it != ' ' && it != '\t' }.coerceAtLeast(0)))
+        editor.scrollingModel.scrollToCaret(ScrollType.MAKE_VISIBLE)
+        request()
+        return true
+    }
+
     /** Puts the caret on the line the animation comes from. */
     fun navigate() {
         val p = plan ?: return
@@ -375,6 +415,11 @@ class RenpyAtlView(private val project: Project, private val toolWindow: ToolWin
         const val MAX_SECONDS = 8
         /** Frames are this wide (pixels): enough for a tool window, light to keep. */
         const val WIDTH = 480
+        private val STEPS = setOf(
+            com.github.enerccio.renpy.psi.RenpyElementTypes.SCENE, com.github.enerccio.renpy.psi.RenpyElementTypes.SHOW,
+            com.github.enerccio.renpy.psi.RenpyElementTypes.HIDE, com.github.enerccio.renpy.psi.RenpyElementTypes.WITH,
+        )
+        private val SCREEN = Regex("""^(show|hide)\s+screen\b""")
         private const val LOOP_KEY = "renpy.atl.loop"
         private const val SAMPLE_KEY = "renpy.atl.sample"
     }

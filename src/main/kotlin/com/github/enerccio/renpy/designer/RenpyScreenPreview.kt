@@ -288,6 +288,7 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     suspend fun atl(
         base: Path, key: String, definitions: List<SceneStatement>, statements: List<SceneStatement>,
         start: Double, count: Int, fps: Int, width: Int, device: Device = Device.DESKTOP,
+        transition: String? = null, old: Int = 0,
     ): Result = try {
         call(base, device) { server ->
             val out = dir.resolve("images").resolve(id(base) + "-atl-" + device.name.lowercase() + ".rgba")
@@ -306,6 +307,10 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
                 addProperty("fps", fps)
                 addProperty("width", width)
                 addProperty("out", out.toString())
+                if (transition != null) {
+                    addProperty("transition", transition)
+                    addProperty("old", old)
+                }
             })
             answer.get("error")?.takeUnless { it.isJsonNull }?.let {
                 return@call Failed(it.asString, answer.get("file")?.takeUnless { f -> f.isJsonNull }?.asString,

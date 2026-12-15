@@ -481,6 +481,38 @@ ended goes on with the same displayables) and play as they come, up to 8 seconds
 goes on for ever). A timeline scrubs; Loop starts again after a second. Clicking the picture
 goes to the line the animation comes from.
 
+**Transitions.** With the caret on a `with` statement, or on a `scene`/`show`/`hide` with a
+`with` clause, the transition plays: the hook builds the old scene and the new one and renders
+`expr(old_widget=old, new_widget=new)`, as the `with` statement does (a dict of layers plays its
+`master`). The old scene is as Ren'Py has it: for a clause, the scene just before the statement
+(Ren'Py runs `with None` first); for a `with` statement, the scene when the game last waited for
+the player (dialogue, a menu, `pause`, `call screen`) or last played a transition. The plan then
+starts at the last `scene` before that point, so `scene bg uni` / `with fade` after dialogue
+fades from the scene before. `with None` plays nothing. Elsewhere (a later line) the scene is
+shown as it is once the transition is over.
+
+**Stepping.** ◀ and ▶ put the caret on the label's previous or next `scene`, `show`, `hide`
+or `with` statement, which then plays: a label can be read scene by scene, its transitions
+included.
+
+### 4.24 Imagemap hotspots (v0.13)
+
+In the screen designer, with an `imagemap` selected, a drag in it draws a new hotspot:
+`hotspot (x, y, w, h) action NullAction()` is added to its block, the rectangle in the
+imagemap's own pixels. A selected `hotspot` or `hotbar` dragged moves its rectangle, and its
+corner handle resizes it: the tuple is rewritten in place (only when written as four whole
+numbers; otherwise the editor is the place to change it).
+
+### 4.25 Breakpoints in ATL (v0.13)
+
+ATL runs game code (`function f`, expressions), so its lines take statement breakpoints. The
+game side wraps the `execute` method of every ATL statement class (`renpy.atl`): a statement
+starts when it is executed with no state, and when a breakpoint is on its line (`loc`) the game
+suspends there as at a Ren'Py statement, with the store as globals plus `atl_time` (seconds into
+its block) and `atl_transform` (the transform's properties that are set). A block and its first
+statement start together: one stop. It stops each time the statement starts (each `repeat`),
+not every frame. Python breakpoints in functions ATL calls stop as anywhere else.
+
 ## 5. SDK management ("Tomcat-like")
 
 ### 5.1 Model

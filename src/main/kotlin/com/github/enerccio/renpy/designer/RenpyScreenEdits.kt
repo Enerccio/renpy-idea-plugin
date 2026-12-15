@@ -231,6 +231,23 @@ object RenpyScreenEdits {
     }
 
     /** Applies [edits] (any order, not overlapping) to [text]. */
+    private val HOTSPOT = Regex("""^[ \t]*(?:hotspot|hotbar)[ \t]*\([ \t]*(-?\d+)[ \t]*,[ \t]*(-?\d+)[ \t]*,[ \t]*(-?\d+)[ \t]*,[ \t]*(-?\d+)[ \t]*\)""")
+
+    /** The rectangle (x, y, width, height) of the `hotspot` or `hotbar` on [line], written as four whole numbers. */
+    fun hotspot(text: CharSequence, line: Int): List<Int>? {
+        val (start, end) = lineRange(text, line) ?: return null
+        val m = HOTSPOT.find(text.subSequence(start, end)) ?: return null
+        return (1..4).map { m.groupValues[it].toInt() }
+    }
+
+    /** Sets the rectangle of the `hotspot` or `hotbar` on [line] (see [hotspot]). */
+    fun setHotspot(text: CharSequence, line: Int, rect: List<Int>): Edit? {
+        val (start, end) = lineRange(text, line) ?: return null
+        val m = HOTSPOT.find(text.subSequence(start, end)) ?: return null
+        val open = start + m.value.indexOf('(')
+        return Edit(open, start + m.range.last + 1, rect.joinToString(", ", "(", ")"))
+    }
+
     fun applyAll(text: String, edits: List<Edit>): String {
         var rv = text
         for (e in edits.sortedByDescending { it.start }) rv = rv.substring(0, e.start) + e.text + rv.substring(e.end)

@@ -10,6 +10,10 @@ connects pydevd to the IDE, which listens, and adds what pydevd does not know ab
   ``show`` or ``jump``. pydevd keeps no record of them; a ``config.statement_callbacks`` entry
   checks each statement and suspends in a one-line frame that carries the statement's file and
   line, with the store as its globals.
+* The same breakpoints stop in ATL (``transform`` blocks, ``show`` blocks, ``image`` blocks), where
+  ``function`` and expressions run game code: when an ATL statement starts (``linear``, ``pause``,
+  ``function``, ``repeat``, ``block``, ``on`` …), each time it starts, with the time into its
+  block and the transform's properties in view.
 
 Everything lives in this module and not in the store, which Ren'Py wipes at game start.
 """
@@ -96,6 +100,85 @@ def _statement(kind):
         _suspend_at(path, line, "%s %s:%d" % (kind, filename, line))
 
 
+_atl_last = [None]
+
+
+def _atl_properties(trans):
+    """The transform's properties that are set, as ATL names them (``xalign`` too) now."""
+    import renpy
+    rv = {}
+    state = getattr(trans, "state", None)
+    for name in sorted(renpy.atl.PROPERTIES):
+        if name.startswith("_"):
+            continue
+        try:
+            value = getattr(state, name)
+        except Exception:
+            continue
+        if value is not None and not callable(value):
+            rv[name] = _plain(value)
+    return rv
+
+
+def _plain(value):
+    """A position as the number it is when it is one: position(0, 0.5) is 0.5, position(10, 0) is 10."""
+    if hasattr(value, "absolute") and hasattr(value, "relative"):
+        if not value.absolute:
+            return float(value.relative)
+        if not value.relative:
+            return value.absolute
+        return value
+    if isinstance(value, tuple):
+        return tuple(_plain(v) for v in value)
+    return value
+
+
+def _atl_started(loc, trans, st):
+    import renpy
+    filename, line = loc
+    path = filename if os.path.isabs(filename) else os.path.join(renpy.config.basedir, filename)
+    with _lock:
+        hit = (_norm(path), line) in _statement_breaks
+    if not hit:
+        return
+    # A block starts with its first statement, at the same place and time: one stop for both.
+    key = (_norm(path), line, id(trans), st)
+    if _atl_last[0] == key:
+        return
+    _atl_last[0] = key
+    extra = {"atl_time": st}
+    try:
+        extra["atl_transform"] = _atl_properties(trans)
+    except Exception:
+        pass
+    _suspend_at(path, line, "ATL %s:%d" % (filename, line), extra)
+
+
+def _patch_atl():
+    """Wraps the execute method of every ATL statement: a statement starts when its state is None."""
+    import renpy.atl as atl
+
+    def wrap(cls):
+        original = cls.__dict__["execute"]
+        if getattr(original, "_renpy_ide", False):
+            return
+
+        def execute(self, trans, st, state, events):
+            if state is None and _statement_breaks:
+                try:
+                    _atl_started(self.loc, trans, st)
+                except Exception as e:
+                    sys.stderr.write("renpy_ide_debug: ATL breakpoint check failed: %r\n" % (e,))
+            return original(self, trans, st, state, events)
+
+        execute._renpy_ide = True
+        cls.execute = execute
+
+    for cls in list(vars(atl).values()):
+        if isinstance(cls, type) and issubclass(cls, atl.Statement) and cls is not atl.Statement and "execute" in cls.__dict__:
+            wrap(cls)
+
+
 _state = {"label": None}
 
 
@@ -166,13 +249,15 @@ def _game_state():
     return state
 
 
-def _suspend_at(path, line, description):
+def _suspend_at(path, line, description, extra=None):
     """Suspends in a frame whose code is the statement's own file and line, with the store as globals."""
     import pydevd
     code = compile("\n" * (line - 1) + "__renpy_ide_suspend__(suspend=True)\n", path, "exec")
     store = sys.modules.get("store")
     scope = {"__renpy_ide_suspend__": pydevd.settrace, "renpy_statement": description}
     scope.update(_game_state())
+    if extra:
+        scope.update(extra)
     try:
         exec(code, vars(store) if store is not None else {}, scope)
     except Exception as e:
@@ -207,3 +292,7 @@ def attach(cfg):
     builtins.renpy_ide_debug = sys.modules[__name__]
     renpy.config.statement_callbacks.append(_statement)
     renpy.config.label_callbacks.append(_label)
+    try:
+        _patch_atl()
+    except Exception as e:
+        sys.stderr.write("renpy_ide_debug: no ATL breakpoints: %r\n" % (e,))

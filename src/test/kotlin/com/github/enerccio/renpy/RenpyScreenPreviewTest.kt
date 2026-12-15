@@ -290,4 +290,29 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         assertFalse(Files.exists(base.resolve("traceback.txt")))
     }
 
+
+    /** A transition plays from the old scene to the new for its delay, then stands still. */
+    fun testAtlTransition() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        copyTheQuestion(sdk)
+        val preview = RenpyScreenPreview.getInstance(project)
+        fun st(line: Int, text: String) = RenpyScreenPreview.SceneStatement("game/script.rpy", line, text)
+        val statements = listOf(st(26, "scene bg uni"), st(31, "show sylvie green normal"), st(32, "with dissolve"))
+        val r = blocking { preview.atl(base, "dissolve", emptyList(), statements, 0.0, 40, 20, 320, transition = "dissolve", old = 1) }
+        val frames = r as? RenpyScreenPreview.AtlFrames ?: throw AssertionError(r.toString())
+        // `dissolve` takes half a second.
+        assertTrue(frames.done)
+        assertEquals(0.5, frames.end!!, 0.051)
+        fun pixel(i: Int) = frames.frames[i].getRGB(160, 90)
+        // The middle of the screen: the background, then Sylvie through it, then Sylvie.
+        val old = blocking { preview.atl(base, "old", emptyList(), statements.take(1), 0.0, 1, 20, 320) } as RenpyScreenPreview.AtlFrames
+        val new = blocking { preview.atl(base, "new", emptyList(), statements, 0.0, 1, 20, 320) } as RenpyScreenPreview.AtlFrames
+        assertEquals(old.frames[0].getRGB(160, 90), pixel(0))
+        assertEquals(new.frames[0].getRGB(160, 90), pixel(frames.frames.size - 1))
+        assertTrue(pixel(5) != pixel(0) && pixel(5) != pixel(frames.frames.size - 1))
+
+        val wrong = blocking { preview.atl(base, "wrong", emptyList(), statements, 0.0, 5, 20, 320, transition = "no_such_transition", old = 1) }
+        assertTrue(wrong.toString(), wrong is RenpyScreenPreview.Failed && wrong.line == 32 && wrong.message.contains("NameError"))
+    }
 }

@@ -224,6 +224,9 @@ class RenpyIdeUiTest {
             settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
             rm.addConfiguration(settings);
             rm.setSelectedConfiguration(settings);
+            // A configuration that fails its check opens its dialog and waits: fail here instead.
+            var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
             com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultRunExecutor.getRunExecutorInstance());
             "ok";
             """.trimIndent(),
@@ -398,6 +401,9 @@ class RenpyIdeUiTest {
             settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
             settings.getConfiguration().setWarp("game/script.rpy:$WARP_LINE");
             rm.addConfiguration(settings);
+            // A configuration that fails its check opens its dialog and waits: fail here instead.
+            var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
             com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
             "ok";
             """.trimIndent(),
@@ -449,6 +455,115 @@ class RenpyIdeUiTest {
         assertEquals(emptyList<Path>(), leftovers)
     }
 
+    /**
+     * Breakpoints in ATL: a statement breakpoint on an ATL line stops when that statement starts
+     * (with the transform's properties and the time into its block in view), and a Python
+     * breakpoint in a function ATL calls (`function`) stops in it.
+     */
+    @Test
+    fun t7a_debugStopsInAtl() {
+        val test = projectDir!!.resolve("game/ide_atl_test.rpy")
+        Files.writeString(
+            test,
+            """
+            init python:
+                def ide_atl_tick(trans, st, at):
+                    ide_atl_seen = trans.xalign
+                    return None
+
+            transform ide_atl_slide:
+                xalign 0.0
+                function ide_atl_tick
+                linear 0.5 xalign 1.0
+
+            label ide_atl_test:
+                scene bg uni
+                show sylvie green normal at ide_atl_slide
+                "ATL test."
+            """.trimIndent() + "\n",
+        )
+        val lines = Files.readString(test).lines()
+        fun lineOf(text: String) = lines.indexOfFirst { it.trim() == text } + 1
+        val tick = lineOf("ide_atl_seen = trans.xalign")
+        val function = lineOf("function ide_atl_tick")
+        val linear = lineOf("linear 0.5 xalign 1.0")
+        val say = lineOf("\"ATL test.\"")
+        // A new file: the IDE learns of it off the EDT (a refresh there needs the write lock).
+        js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${test.js()}"); "ok";""")
+        try {
+            js(
+                """
+                var util = com.intellij.xdebugger.XDebuggerUtil.getInstance();
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                var lfs = com.intellij.openapi.vfs.LocalFileSystem.getInstance();
+                var url = lfs.findFileByPath("${test.js()}").getUrl();
+                app.runWriteAction(new java.lang.Runnable({ run: function () {
+                    var all = bm.getAllBreakpoints();
+                    for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                    var statement = util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyStatementBreakpointType"));
+                    bm.addLineBreakpoint(statement, url, ${function - 1}, null);
+                    bm.addLineBreakpoint(statement, url, ${linear - 1}, null);
+                    bm.addLineBreakpoint(util.findBreakpointType(K("com.github.enerccio.renpy.debug.RenpyPythonBreakpointType")), url, ${tick - 1}, null);
+                } }));
+                var type = com.intellij.execution.configurations.ConfigurationTypeUtil.findConfigurationType(K("com.github.enerccio.renpy.run.RenpyRunConfigurationType"));
+                var rm = com.intellij.execution.RunManager.getInstance(project);
+                var settings = rm.createConfiguration("UI test: debug ATL", type.getFactory());
+                settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
+                settings.getConfiguration().setWarp("game/ide_atl_test.rpy:$say");
+                rm.addConfiguration(settings);
+                // A configuration that fails its check opens its dialog and waits: fail here instead.
+                var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
+                com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            fun evaluate(expression: String) = js(
+                """
+                var p = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().getDebugProcess();
+                String(p.evaluate("${expression.replace("\"", "\\\"")}", false, false).getValue());
+                """.trimIndent(),
+            )
+            fun resume() = js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().resume(); "ok";""", edt = true)
+
+            // The `function` statement starts: the transform is at the left, as the line before set it.
+            assertEquals("ide_atl_test.rpy:$function", waitForStop("ATL function statement"))
+            assertEquals("ATL game/ide_atl_test.rpy:$function", evaluate("renpy_statement"))
+            assertEquals("0.0", evaluate("atl_transform['xalign']"))
+            assertEquals("0.0", evaluate("atl_time"))
+            resume()
+
+            // The function it calls, at a Python breakpoint, with the transform as its argument.
+            assertEquals("ide_atl_test.rpy:$tick", waitForStop("Python breakpoint in the ATL function"))
+            // Ren'Py's own value: 0 or 0.0, as the line before wrote it.
+            assertEquals("0.0", evaluate("float(trans.xalign)"))
+            resume()
+
+            // Then the interpolation starts.
+            assertEquals("ide_atl_test.rpy:$linear", waitForStop("ATL linear statement"))
+            assertEquals("ATL game/ide_atl_test.rpy:$linear", evaluate("renpy_statement"))
+            js("""com.intellij.xdebugger.XDebuggerManager.getInstance(project).getCurrentSession().stop(); "ok";""", edt = true)
+            waitFor("game process gone", 30_000) { gameProcesses().isEmpty().takeIf { it } }
+        } finally {
+            // A failure above leaves the game suspended: it must not wait for later tests' debuggers.
+            stopDebugSessions()
+            js(
+                """
+                var bm = com.intellij.xdebugger.XDebuggerManager.getInstance(project).getBreakpointManager();
+                app.invokeAndWait(new java.lang.Runnable({ run: function () { app.runWriteAction(new java.lang.Runnable({ run: function () {
+                    var all = bm.getAllBreakpoints();
+                    for (var i = 0; i < all.length; i++) if (all[i] instanceof com.intellij.xdebugger.breakpoints.XLineBreakpoint) bm.removeBreakpoint(all[i]);
+                } })); } }));
+                "ok";
+                """.trimIndent(),
+            )
+            Files.deleteIfExists(test)
+            Files.deleteIfExists(projectDir!!.resolve("game/ide_atl_test.rpyc"))
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game").refresh(false, true); "ok";""")
+        }
+    }
+
     @Test
     fun t8_distributeBuildsAPackage() {
         val dest = Files.createTempDirectory("renpy-dist")
@@ -462,6 +577,9 @@ class RenpyIdeUiTest {
             c.setPackages("pc");
             c.setDestination("${dest.js()}");
             rm.addConfiguration(settings);
+            // A configuration that fails its check opens its dialog and waits: fail here instead.
+            var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
             com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultRunExecutor.getRunExecutorInstance());
             "ok";
             """.trimIndent(),
@@ -494,6 +612,9 @@ class RenpyIdeUiTest {
             settings.getConfiguration().setPort($SERVER_PORT);
             settings.getConfiguration().setStartLauncher(false);
             rm.addConfiguration(settings);
+            // A configuration that fails its check opens its dialog and waits: fail here instead.
+            var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
             com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
             "ok";
             """.trimIndent(),
@@ -1665,7 +1786,7 @@ class RenpyIdeUiTest {
             js(
                 """
                 $view
-                edit(editor.getDocument().getLineEndOffset($line), ":\n        xalign 0.0\n        linear 1.5 xalign 0.7", ${line + 3}, 4);
+                edit(editor.getDocument().getLineEndOffset($line), ":\n        xalign 0.0\n        linear 1.5 xalign 0.7", ${line + 2}, 8);
                 "ok";
                 """.trimIndent(),
             )
@@ -1694,6 +1815,172 @@ class RenpyIdeUiTest {
                 """.trimIndent(),
             )
             assertEquals(original, Files.readString(script))
+        }
+    }
+
+    /**
+     * Stepping through a label in the ATL window: from The Question's first scene to its `with
+     * fade`, which plays from black; then the next scene, and its fade from the lecture hall.
+     */
+    @Test
+    fun tug_atlStepsThroughALabelWithTransitions() {
+        val script = projectDir!!.resolve("game/script.rpy")
+        val lines = Files.readString(script).lines()
+        val first = lines.indexOfFirst { it.trim() == "scene bg lecturehall" }
+        val uni = lines.indexOfFirst { it.trim() == "scene bg uni" }
+        assertTrue(first >= 0 && uni > first)
+        roomForTheEditor()
+        val view = """
+            var tw = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py ATL");
+            var view = tw.getContentManager().getContent(0).getComponent();
+            var editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedTextEditor();
+        """.trimIndent()
+        fun renders(): Int = js("$view\nString(view.getRenders());").toInt()
+        fun stepped(forward: Boolean): String {
+            val before = renders()
+            // As a click does: on the EDT, with the write-intent lock.
+            js("$view\nvar r = null; app.invokeAndWait(new java.lang.Runnable({ run: function () { r = view.step($forward); } })); String(r);").let { assertEquals("true", it) }
+            return waitFor("the step rendered", 180_000) {
+                js(
+                    """
+                    $view
+                    var p = view.getPlan();
+                    (p != null && view.getRenders() > $before && view.getComplete()) ?
+                        String((editor.getCaretModel().getLogicalPosition().line + 1) + " " + p.getTitle() + " " + view.getFrames().size() + " " + view.getError()) : "";
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+        }
+        try {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${script.js()}");
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.closeFile(vf);
+                var ed = fem.openTextEditor(new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, vf, $first, 4), true);
+                com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py ATL").show(null);
+                "ok";
+                """.trimIndent(),
+                edt = true,
+            )
+            // `fade` is half a second out, half a second in: 21 frames.
+            assertEquals("${first + 2} fade at line ${first + 2} 21 null", stepped(true))
+            assertEquals("${uni + 1} the scene at line ${uni + 1} 1 null", stepped(true))
+            assertEquals("${uni + 2} fade at line ${uni + 2} 21 null", stepped(true))
+            // From the lecture hall (the scene when the game last waited), not from black.
+            val fade = js(
+                """
+                $view
+                var f = view.getFrames(); var a = f.get(0), b = f.get(f.size() - 1);
+                var same = 0; for (var x = 0; x < a.getWidth(); x += 16) for (var y = 0; y < a.getHeight(); y += 16) if (a.getRGB(x, y) == b.getRGB(x, y)) same++;
+                String(view.getPlan().getOld() + " " + (a.getRGB(a.getWidth() / 2, a.getHeight() / 2) & 0xffffff) + " " + same);
+                """.trimIndent(),
+            ).split(" ")
+            assertEquals("2", fade[0])
+            assertTrue("the first frame is black", fade[1] != "0")
+            assertTrue("the first frame is the new scene", fade[2].toInt() < 50)
+            assertEquals("${uni + 1} the scene at line ${uni + 1} 1 null", stepped(false))
+        } finally {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${script.js()}");
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                    com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Ren'Py ATL").hide(null);
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+        }
+    }
+
+    /**
+     * The imagemap editor: with an imagemap selected, a drag draws a hotspot (its rectangle in the
+     * imagemap's pixels); a selected hotspot dragged moves its rectangle.
+     */
+    @Test
+    fun tuh_screenDesignerDrawsAndMovesHotspots() {
+        val map = projectDir!!.resolve("game/ide_map.rpy")
+        Files.writeString(
+            map,
+            """
+            screen ide_map():
+                imagemap:
+                    ground "gui/main_menu.png"
+                    hover "gui/game_menu.png"
+                    hotspot (100, 100, 200, 100) action NullAction()
+            """.trimIndent() + "\n",
+        )
+        js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${map.js()}"); "ok";""")
+        roomForTheEditor()
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${map.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed != null ? ed.getPreviewEditor() : null;
+            var st = d != null ? d.getStructure() : null;
+            var doc = ed != null ? ed.getEditor().getDocument() : null;
+            function lineText(n) { return String(doc.getText(new com.intellij.openapi.util.TextRange(doc.getLineStartOffset(n), doc.getLineEndOffset(n)))); }
+            function caret(n) { ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(n, 4)); }
+            function mouse(id, p) {
+                var c = d.getCanvasComponent();
+                var buttons = id == java.awt.event.MouseEvent.MOUSE_RELEASED ? 0 : java.awt.event.InputEvent.BUTTON1_DOWN_MASK;
+                c.dispatchEvent(new java.awt.event.MouseEvent(c, id, java.lang.System.currentTimeMillis(), buttons, p.x, p.y, 1, false, java.awt.event.MouseEvent.BUTTON1));
+            }
+            function drag(x1, y1, x2, y2) {
+                mouse(java.awt.event.MouseEvent.MOUSE_PRESSED, d.pointAt(x1, y1));
+                mouse(java.awt.event.MouseEvent.MOUSE_DRAGGED, d.pointAt((x1 + x2) / 2, (y1 + y2) / 2));
+                mouse(java.awt.event.MouseEvent.MOUSE_DRAGGED, d.pointAt(x2, y2));
+                mouse(java.awt.event.MouseEvent.MOUSE_RELEASED, d.pointAt(x2, y2));
+            }
+            function act(f) { app.invokeAndWait(new java.lang.Runnable({ run: f })); }
+        """.trimIndent()
+        fun run(code: String, edt: Boolean = true): String = js("$designer\n$code", edt = edt)
+        fun rect(line: String): List<Int> =
+            Regex("""hotspot \((-?\d+), (-?\d+), (-?\d+), (-?\d+)\)""").find(line)!!.groupValues.drop(1).map { it.toInt() }
+        try {
+            run(
+                """
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.openFile(vf, true);
+                ed = fem.getSelectedEditor(vf); doc = ed.getEditor().getDocument();
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                caret(1);
+                'ok';
+                """.trimIndent(),
+            )
+            waitFor("the imagemap selected", 180_000) {
+                run("(d.getLastResult() != null && d.getLastResult().getBoxes && st.getSelected() != null && String(st.getSelected().getKind()) == 'imagemap' && d.selectedBoxes().size() > 0) ? 'ok' : '';")
+                    .takeIf { it == "ok" }
+            }
+            run("act(function () { drag(600, 300, 800, 400); }); 'ok';", edt = false)
+            val drawn = rect(run("lineText(5);"))
+            // From (600, 300) to (800, 400), give or take the canvas's pixels.
+            assertTrue(drawn.toString(), drawn.zip(listOf(600, 300, 200, 100)).all { (a, b) -> kotlin.math.abs(a - b) <= 3 })
+            assertTrue(run("lineText(5);").trim().endsWith("action NullAction()"))
+
+            // The first hotspot, selected and dragged 50 pixels right: its rectangle moves.
+            run("caret(4); 'ok';")
+            waitFor("the hotspot selected", 60_000) {
+                run("(st.getSelected() != null && String(st.getSelected().getKind()) == 'hotspot' && d.selectedBoxes().size() > 0) ? 'ok' : '';").takeIf { it == "ok" }
+            }
+            run("act(function () { drag(200, 150, 250, 150); }); 'ok';", edt = false)
+            val moved = rect(run("lineText(4);"))
+            assertTrue(moved.toString(), kotlin.math.abs(moved[0] - 150) <= 3 && kotlin.math.abs(moved[1] - 100) <= 3 && moved[2] == 200 && moved[3] == 100)
+        } finally {
+            run(
+                """
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var fdm = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance();
+                    fdm.reloadFromDisk(fdm.getDocument(vf));
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                } }));
+                "ok";
+                """.trimIndent(),
+                edt = false,
+            )
+            Files.deleteIfExists(map)
+            Files.deleteIfExists(projectDir!!.resolve("game/ide_map.rpyc"))
+            js("""com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${projectDir.js()}/game").refresh(false, true); "ok";""")
         }
     }
 
@@ -1775,6 +2062,9 @@ class RenpyIdeUiTest {
                 settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
                 settings.getConfiguration().setWarp("game/zz_stdlib.rpy:5");
                 rm.addConfiguration(settings);
+                // A configuration that fails its check opens its dialog and waits: fail here instead.
+                var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
                 com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
                 "ok";
                 """.trimIndent(),
@@ -1919,6 +2209,9 @@ class RenpyIdeUiTest {
                 settings.getConfiguration().setCommand(K("com.github.enerccio.renpy.run.RenpyCommand").getField("RUN").get(null));
                 settings.getConfiguration().setWarp("game/zz_compiled.rpy:7");
                 rm.addConfiguration(settings);
+                // A configuration that fails its check opens its dialog and waits: fail here instead.
+                var problem = null; app.runReadAction(new java.lang.Runnable({ run: function () { try { settings.getConfiguration().checkConfiguration(); } catch (e) { if (e.javaException instanceof com.intellij.execution.configurations.RuntimeConfigurationError) problem = String(e.javaException.getMessage()); } } }));
+            if (problem != null) throw new Error("The run configuration is not valid: " + problem);
                 com.intellij.execution.ProgramRunnerUtil.executeConfiguration(settings, com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance());
                 "ok";
                 """.trimIndent(),

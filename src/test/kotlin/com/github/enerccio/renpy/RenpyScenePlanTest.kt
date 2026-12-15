@@ -110,4 +110,59 @@ class RenpyScenePlanTest : BasePlatformTestCase() {
         assertEquals(listOf(16 to "scene bg room", 17 to "show eileen happy at bounce"), scene.statements.map { it.line to it.text })
         assertTrue(scene.definitions.isEmpty())
     }
+
+    /** A `with` plays from the scene when the game last waited (or last played a transition); a clause from just before. */
+    fun testTransitions() {
+        val text = """
+            label start:
+                scene bg room
+                show eileen happy
+                "Hi."
+                show lucy
+                hide eileen
+                with dissolve
+                show eileen sad with fade
+                with None
+                show bob
+                with moveinright
+                "Bye."
+        """.trimIndent() + "\n"
+        val file = myFixture.configureByText("script.rpy", text)
+        fun at(marker: String): String? {
+            val offset = text.indexOf(marker)
+            val statements = RenpyScenePlan.statementsAt(file, offset)
+            return RenpyScenePlan.transitionAt(statements, offset)?.let { "${it.expression} from ${it.old} of ${statements.size}" }
+        }
+        // The game waited at "Hi.": the old scene is the room with Eileen.
+        assertEquals("dissolve from 2 of 5", at("with dissolve"))
+        assertEquals("fade from 5 of 6", at("show eileen sad"))
+        assertNull(at("with None"))
+        assertEquals("moveinright from 7 of 9", at("with moveinright"))
+        // Elsewhere nothing plays: the transition was over before the caret's line.
+        assertNull(at("\"Bye.\""))
+        assertNull(at("show lucy"))
+        assertEquals(listOf(false, false, true, false, false, false, false, false, false),
+            RenpyScenePlan.statementsAt(file, text.indexOf("with moveinright")).map { it.pauseBefore })
+
+        val plan = RenpyAtlPlan.at(file, text.indexOf("with dissolve"), "game/script.rpy")!!
+        assertEquals("dissolve at line 7", plan.title)
+        assertEquals("dissolve", plan.transition)
+        assertEquals(2, plan.old)
+
+        // A `scene` and a fade after dialogue: the fade starts from the scene before (kept in the plan).
+        val two = """
+            label start:
+                scene bg hall
+                with fade
+                "Class."
+                scene bg uni
+                with fade
+        """.trimIndent() + "\n"
+        val file2 = myFixture.configureByText("two.rpy", two)
+        val fade = RenpyAtlPlan.at(file2, two.indexOf("with fade", two.indexOf("bg uni")), "game/two.rpy")!!
+        assertEquals(listOf("scene bg hall", "with fade", "scene bg uni", "with fade"), fade.statements.map { it.text })
+        assertEquals(2, fade.old)
+        // On the scene line itself nothing plays, and the plan starts there.
+        assertEquals(listOf("scene bg uni"), RenpyAtlPlan.at(file2, two.indexOf("scene bg uni"), "game/two.rpy")!!.statements.map { it.text })
+    }
 }

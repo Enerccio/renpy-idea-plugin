@@ -70,4 +70,25 @@ class RenpyScreenEditsTest : TestCase() {
         assertNull("not a name", RenpyScreenEdits.addProperty(screen, 2, "x pos", "1"))
         assertNull("no line", RenpyScreenEdits.addProperty(screen, 99, "xpos", "1"))
     }
+
+    /** A hotspot's rectangle, read and rewritten in place; refused when it is not four numbers. */
+    fun testHotspots() {
+        val map = """
+            screen map():
+                imagemap:
+                    ground "map.png"
+                    hotspot (10, 20, 300, 40) action Jump("town")  # the town
+                    hotbar(5,5,100, 20) value 3
+                    hotspot town_rect action Jump("x")
+            """.trimIndent() + "\n"
+        assertEquals(listOf(10, 20, 300, 40), RenpyScreenEdits.hotspot(map, 4))
+        assertEquals(listOf(5, 5, 100, 20), RenpyScreenEdits.hotspot(map, 5))
+        assertNull(RenpyScreenEdits.hotspot(map, 6))
+        assertNull(RenpyScreenEdits.hotspot(map, 3))
+        assertEquals(map.replace("(10, 20, 300, 40)", "(15, 25, 320, 40)"),
+            apply(map, RenpyScreenEdits.setHotspot(map, 4, listOf(15, 25, 320, 40))))
+        assertEquals(map.replace("hotbar(5,5,100, 20)", "hotbar(0, 0, 100, 20)"),
+            apply(map, RenpyScreenEdits.setHotspot(map, 5, listOf(0, 0, 100, 20))))
+        assertNull(RenpyScreenEdits.setHotspot(map, 6, listOf(1, 2, 3, 4)))
+    }
 }

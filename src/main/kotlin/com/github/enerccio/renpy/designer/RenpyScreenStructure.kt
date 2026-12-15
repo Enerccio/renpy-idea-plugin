@@ -202,6 +202,19 @@ class RenpyScreenStructure(
         return true
     }
 
+    /**
+     * Moves the `hotspot` or `hotbar` [node] by [dx], [dy] and resizes it by [dw], [dh] (whole
+     * pixels): its rectangle is rewritten. False when it is not written as four numbers.
+     */
+    fun reshapeHotspot(node: RenpyScreenPreview.Node, dx: Int, dy: Int, dw: Int, dh: Int, what: String): Boolean {
+        val line = node.line ?: return false
+        return apply(node, what) { text ->
+            RenpyScreenEdits.hotspot(text, line)?.let { r ->
+                RenpyScreenEdits.setHotspot(text, line, listOf(r[0] + dx, r[1] + dy, maxOf(1, r[2] + dw), maxOf(1, r[3] + dh)))
+            }
+        }
+    }
+
     /** Makes the changes a drag in the preview asks for (see [RenpyScreenLayout]) to [node]. */
     fun applyLayout(node: RenpyScreenPreview.Node, what: String, changes: List<RenpyScreenLayout.Change>) {
         if (changes.isEmpty()) return

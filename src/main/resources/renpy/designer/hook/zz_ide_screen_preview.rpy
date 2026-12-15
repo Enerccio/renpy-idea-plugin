@@ -37,7 +37,9 @@
 #          `transform` and `image` statements of `definitions` run (as the script has them), and
 #          the images `ide_atl_sample` (a silhouette) and `ide_atl_background` exist. A request
 #          with the `key` of the last one, starting where it ended, goes on with the same
-#          displayables. `done`: nothing moves any more (from `end`, seconds).
+#          displayables. `done`: nothing moves any more (from `end`, seconds). With "transition"
+#          (an expression, `dissolve`) and "old" (a count), the frames are of that transition from
+#          the scene of the first `old` statements to the scene of them all, as `with` plays it.
 #   {"op": "quit"}
 # Any failure answers {"error": message, "file": f, "line": n} (the script line, when known).
 
@@ -505,7 +507,12 @@ init -1500 python:
                 context.info._menu = False
                 context.info._main_menu = False
                 renpy.store.main_menu = False
-                for st in req["statements"]:
+                transition = req.get("transition")
+                old_count = int(req.get("old", 0))
+                old_root = None
+                for index, st in enumerate(req["statements"]):
+                    if transition and index == old_count:
+                        old_root = renpy.game.interface.compute_scene(context.scene_lists)[None]
                     del renpy.parser.parse_errors[:]
                     nodes = renpy.parser.parse(st["file"], st["text"], linenumber=st["line"])
                     if renpy.parser.parse_errors:
@@ -519,7 +526,20 @@ init -1500 python:
                                 n.execute()
                     except Exception as e:
                         return {"error": "%s: %s" % (type(e).__name__, e), "file": st["file"], "line": st["line"]}
-                return renpy.game.interface.compute_scene(context.scene_lists)[None]
+                new_root = renpy.game.interface.compute_scene(context.scene_lists)[None]
+                if not transition:
+                    return new_root
+                if old_root is None:
+                    old_root = new_root
+                # As the `with` statement does: the transition from the old scene to the new.
+                last = req["statements"][-1]
+                try:
+                    trans = renpy.python.py_eval(transition)
+                    if isinstance(trans, dict):
+                        trans = trans.get("master") or next(iter(trans.values()))
+                    return trans(old_widget=old_root, new_widget=new_root)
+                except Exception as e:
+                    return {"error": "%s: %s" % (type(e).__name__, e), "file": last["file"], "line": last["line"]}
             finally:
                 renpy.game.contexts, renpy.store.main_menu = saved
 

@@ -23,9 +23,16 @@ object RenpyAtlPlan {
     /** A statement to run: [file] relative to the game's base (or `<ide>`), [line] 1-based. */
     data class Step(val file: String, val line: Int, val text: String)
 
-    data class Plan(val kind: Kind, val title: String, val line: Int, val definitions: List<Step>, val statements: List<Step>) {
+    /**
+     * [transition]: the expression of a transition played from the scene of the first [old]
+     * statements to the scene of them all (see [RenpyScenePlan.transitionAt]).
+     */
+    data class Plan(
+        val kind: Kind, val title: String, val line: Int, val definitions: List<Step>, val statements: List<Step>,
+        val transition: String? = null, val old: Int = 0,
+    ) {
         /** Equal plans animate the same. */
-        val key: String get() = (definitions + statements).joinToString("\u0000") { "${it.line}:${it.text}" }
+        val key: String get() = (definitions + statements).joinToString("\u0000") { "${it.line}:${it.text}" } + "\u0000$transition:$old"
     }
 
     /** The plan at [offset] of [file] ([relative] its name as Ren'Py knows it), or null. */
@@ -54,10 +61,17 @@ object RenpyAtlPlan {
             }
             else -> {
                 if (decl == null) return null
-                val statements = RenpyScenePlan.statementsAt(file, offset)
-                if (statements.isEmpty()) return null
-                return Plan(Kind.SCENE, "the scene at line ${lineOf(offset)}", statements.last().line, emptyList(),
-                    statements.map { Step(relative, it.line, it.text) })
+                val all = RenpyScenePlan.statementsAt(file, offset, fromLastScene = false)
+                if (all.isEmpty()) return null
+                val transition = RenpyScenePlan.transitionAt(all, offset)
+                // From the last `scene`; for a transition, from the last one its old scene has.
+                val lastScene = all.indexOfLast { it.kind == "scene" }.coerceAtLeast(0)
+                val from = if (transition == null) lastScene
+                else minOf(lastScene, all.subList(0, transition.old).indexOfLast { it.kind == "scene" }.coerceAtLeast(0))
+                val statements = all.drop(from)
+                val title = if (transition != null) "${transition.expression} at line ${statements.last().line}" else "the scene at line ${lineOf(offset)}"
+                return Plan(Kind.SCENE, title, statements.last().line, emptyList(),
+                    statements.map { Step(relative, it.line, it.text) }, transition?.expression, (transition?.old ?: 0) - from)
             }
         }
     }
