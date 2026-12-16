@@ -42,6 +42,15 @@ tested against Ren'Py 8.6.2 itself (see `docs/DESIGN.md`).
   drag a selected `hotspot` (or `hotbar`) to move it, its corner to resize it.
 - Breakpoints in ATL: a breakpoint on an ATL line (`linear`, `function`, `pause`, `repeat`…)
   stops the game when that statement starts, with the transform's properties in view.
+- Scene view: the image of the caret's statement has handles. Drag its corner to zoom it, or the
+  handle above it to turn it; the statement's ATL block gets `zoom` or `rotate`. Dragging to move
+  now keeps the anchor an `xalign`/`align` gave, and replaces the position the block opens with
+  instead of adding a second one.
+- Scene view and ATL window: `camera` statements (and `show layer`) apply, the ones before the
+  last `scene` too, since a scene keeps the camera. Images are outlined, clicked and dragged where
+  the camera draws them. The file's `image`, `layeredimage` and `transform` statements run as the
+  editor has them, so a layered image edited and not saved shows as edited. In the ATL window, the
+  caret in a `layeredimage` shows that image, with the attribute the caret is on.
 - The assets view plays music and sound effects: double-click or Space plays a sound, Space
   pauses, with Stop, the position and length, and a slider to seek. It plays through the SDK's
   Ren'Py, so every format the game uses (Opus, Ogg, MP3, FLAC, WAV) sounds as in the game.

@@ -22,13 +22,20 @@
 #          `tree`: the screen's statements, {kind, label, file, line, props: [[name, expr, line]],
 #          children}, with `use`d screens' statements inside their `use`.
 #   {"op": "properties", "statement": "textbutton"} -> {"properties": [names]}
-#   {"op": "scene", "statements": [{"file", "line", "text"}, ...], "out", "language"}
+#   {"op": "scene", "definitions": [...], "statements": [{"file", "line", "text"}, ...], "out", "language"}
 #       -> {"width", "height", "pixels", "pitch", "bytes", "masks",
-#           "sprites": [{"statement", "layer", "tag", "name", "x", "y", "w", "h", "posx", "posy"}]}
-#          Runs the `scene`/`show`/`hide` statements (as the script has them, blocks included) in a
-#          new context, in order, and renders the layers as they then are, at the time they start.
-#          A sprite's `statement` is the index of the one that last showed it; `posx`/`posy` is where
-#          its position (`xpos`/`ypos`, its anchor) is on the screen, in the screen's pixels.
+#           "sprites": [{"statement", "layer", "tag", "name", "x", "y", "w", "h", "posx", "posy",
+#                        "matrix", "zoom", "rotate"}]}
+#          First the `image`, `layeredimage` and `transform` statements of `definitions` run (as
+#          the script has them, in the init phase). Then the `scene`/`show`/`hide`/`camera`/
+#          `show layer` statements run in a new context, in order, and the layers are rendered as
+#          they then are, at the time they start.
+#          A sprite's `statement` is the index of the one that last showed it; `x`, `y`, `w`, `h`
+#          the box it is drawn in on the screen. `posx`/`posy` is its position point (`xpos`/`ypos`)
+#          in its layer's pixels, and `matrix` [a, b, c, d, e, f] maps the layer's pixels to the
+#          screen's (x' = a x + b y + e, y' = c x + d y + f): a camera or `show layer` transform
+#          moves, zooms or turns the layer. `zoom`/`rotate` are those its statement's own ATL block
+#          gives it (1.0 and 0.0 when the statement has no block).
 #   {"op": "atl", "key", "definitions": [{"file", "line", "text"}], "statements": [...], "start",
 #    "count", "fps", "width", "out"}
 #       -> {"frames", "width", "height", "pitch", "size" (bytes a frame), "masks", "done", "end"}
@@ -378,6 +385,9 @@ init -1500 python:
         def scene_in_context(req):
             if "language" in req:
                 set_language(req["language"])
+            failed = in_init_phase(run_definitions, req.get("definitions", ()))
+            if failed:
+                return failed
             renpy.game.contexts = [renpy.execution.Context(True)]
             context = renpy.game.context()
             # As the game's start does (`_start_store`): not in a menu.
@@ -395,6 +405,7 @@ init -1500 python:
                 return rv
 
             owners = {}
+            blocks = set()
             for index, st in enumerate(req["statements"]):
                 del renpy.parser.parse_errors[:]
                 nodes = renpy.parser.parse(st["file"], st["text"], linenumber=st["line"])
@@ -408,6 +419,8 @@ init -1500 python:
                     for n in nodes or ():
                         if type(n).__module__ == "renpy.ast" and type(n).__name__ in ("Show", "Scene", "Hide", "ShowLayer", "Camera"):
                             n.execute()
+                            if type(n).__name__ in ("Show", "Scene") and getattr(n, "atl", None) is not None:
+                                blocks.add(index)
                 except Exception as e:
                     return {"error": "%s: %s" % (type(e).__name__, e), "file": st["file"], "line": st["line"]}
                 after = shown()
@@ -428,17 +441,31 @@ init -1500 python:
                 f.write(bytes(surf.get_buffer()))
             os.replace(tmp, out)
 
-            # Where each shown displayable was drawn: the first render made of it.
+            # Where each shown displayable was drawn: the first render made of it, with the matrices
+            # to the screen from its parent's pixels (where it is placed) and from its own.
+            Matrix = renpy.display.matrix.Matrix
             drawn = {}
 
-            def walk(rr, x, y):
+            # A child is drawn at its offset in its parent, and the parent's `reverse` turns, zooms
+            # or moves the child's own pixels: parent * offset * reverse.
+            def walk(rr, parent, here):
                 for d in getattr(rr, "render_of", None) or ():
-                    drawn.setdefault(id(d), (x, y, rr.width, rr.height))
-                for child, cx, cy, _focus, _main in rr.children:
+                    drawn.setdefault(id(d), (parent, here, rr.width, rr.height))
+                for child, ccx, ccy, _focus, _main in rr.children:
                     if isinstance(child, renpy.display.render.Render):
-                        walk(child, x + cx, y + cy)
+                        m = here * Matrix.offset(ccx, ccy, 0)
+                        if rr.reverse is not None:
+                            m = m * rr.reverse
+                        walk(child, here, m)
 
-            walk(r, 0, 0)
+            identity = Matrix.offset(0, 0, 0)
+            walk(r, identity, identity)
+
+            def affine(m):
+                ox, oy = m.transform(0, 0)
+                ax, ay = m.transform(1, 0)
+                bx, by = m.transform(0, 1)
+                return [ax - ox, bx - ox, ay - oy, by - oy, ox, oy]
             sprites = []
             for layer in layers:
                 for e in context.scene_lists.layers.get(layer, []):
@@ -446,11 +473,20 @@ init -1500 python:
                     where = drawn.get(id(e.displayable))
                     if index is None or where is None:
                         continue
+                    parent, here, w, h = where
+                    corners = [here.transform(px, py) for px, py in ((0, 0), (w, 0), (0, h), (w, h))]
+                    xs = [c[0] for c in corners]
+                    ys = [c[1] for c in corners]
                     placement = e.displayable.get_placement()
+                    d = e.displayable
+                    own = index in blocks and isinstance(d, renpy.display.transform.Transform)
                     sprites.append({
                         "statement": index, "layer": layer, "tag": e.tag, "name": " ".join(e.name or ()),
-                        "x": where[0], "y": where[1], "w": where[2], "h": where[3],
+                        "x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys),
                         "posx": resolve(placement[0], width), "posy": resolve(placement[1], height),
+                        "matrix": affine(parent),
+                        "zoom": float(d.zoom if own and d.zoom is not None else 1.0),
+                        "rotate": float(d.rotate if own and d.rotate is not None else 0.0),
                     })
             return {
                 "width": width, "height": height, "sprites": sprites,
@@ -471,10 +507,24 @@ init -1500 python:
             finally:
                 context.init_phase = init_phase
 
+        def in_init_phase(fn, *args):
+            # Images and transforms are defined as at load time: in the init phase.
+            context = renpy.game.context()
+            init_phase = context.init_phase
+            context.init_phase = True
+            try:
+                return fn(*args)
+            finally:
+                context.init_phase = init_phase
+
         def atl_define(req):
             renpy.exports.image("ide_atl_sample", renpy.store.Placeholder(base="girl", text="sample"))
             renpy.exports.image("ide_atl_background", renpy.display.imagelike.Solid("#9aa7b4"))
-            for st in req.get("definitions", ()):
+            return run_definitions(req.get("definitions", ()))
+
+        def run_definitions(definitions):
+            """Runs the `transform`, `image` and `layeredimage` statements, as the script has them."""
+            for st in definitions:
                 del renpy.parser.parse_errors[:]
                 nodes = renpy.parser.parse(st["file"], st["text"], linenumber=st["line"])
                 if renpy.parser.parse_errors:
@@ -490,7 +540,9 @@ init -1500 python:
                         if type(n).__name__ == "Init":
                             for d in definitions(n.block):
                                 yield d
-                        elif type(n).__name__ in ("Transform", "Image") and getattr(n, "atl", None) is not None:
+                        elif type(n).__name__ in ("Transform", "Image"):
+                            yield n
+                        elif type(n).__name__ == "UserStatement" and n.get_name() == "layeredimage":
                             yield n
                 try:
                     for n in definitions(nodes):

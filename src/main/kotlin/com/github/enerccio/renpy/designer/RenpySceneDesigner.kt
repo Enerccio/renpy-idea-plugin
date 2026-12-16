@@ -63,9 +63,12 @@ import kotlin.math.abs
 
 /**
  * The "Scene" side of a script: the scene at the caret as the project's Ren'Py shows it there,
- * from the `scene`, `show` and `hide` statements that lead to it (see [RenpyScenePlan]). Clicking
- * an image puts the caret on the statement that showed it; dragging it writes its new position
- * (`xpos`/`ypos` in the statement's ATL block). Edits show without saving.
+ * from the `scene`, `show`, `hide` and `camera` statements that lead to it (see
+ * [RenpyScenePlan]), after the file's `image`, `layeredimage` and `transform` statements.
+ * Clicking an image puts the caret on the statement that showed it; dragging it writes its new
+ * position (`xpos`/`ypos` in the statement's ATL block). The image of the caret's statement has
+ * handles: its corner zooms it (`zoom`), the one above it turns it (`rotate`). Edits show
+ * without saving.
  */
 class RenpySceneDesigner(
     private val project: Project,
@@ -94,6 +97,7 @@ class RenpySceneDesigner(
     @Volatile var lastResult: RenpyScreenPreview.Result? = null
         private set
     private var renderedPlan: List<Pair<Int, String>>? = null
+    private var definitions: List<Pair<Int, String>> = emptyList()
 
     init {
         val toolbar = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2)))
@@ -128,23 +132,23 @@ class RenpySceneDesigner(
         requests.tryEmit(Unit)
     }
 
-    /** The scene's statements at the caret, from the committed PSI. */
-    private fun planAtCaret(): List<RenpyScenePlan.Statement> {
+    /** The scene's statements at the caret, and the file's definitions, from the committed PSI. */
+    private fun planAtCaret(): Pair<List<RenpyScenePlan.Statement>, List<Pair<Int, String>>> {
         val document = textEditor.editor.document
         val documents = PsiDocumentManager.getInstance(project)
         documents.commitDocument(document)
-        val psi = documents.getPsiFile(document) ?: return emptyList()
-        return ReadAction.compute<List<RenpyScenePlan.Statement>, RuntimeException> {
-            RenpyScenePlan.statementsAt(psi, textEditor.editor.caretModel.offset)
+        val psi = documents.getPsiFile(document) ?: return emptyList<RenpyScenePlan.Statement>() to emptyList()
+        return ReadAction.compute<Pair<List<RenpyScenePlan.Statement>, List<Pair<Int, String>>>, RuntimeException> {
+            RenpyScenePlan.statementsAt(psi, textEditor.editor.caretModel.offset) to RenpyScenePlan.definitions(psi)
         }
     }
 
     private suspend fun render() {
-        val statements = withContext(Dispatchers.EDT) {
+        val (statements, defs) = withContext(Dispatchers.EDT) {
             if (!panel.isShowing) return@withContext null
             planAtCaret()
         } ?: return
-        val key = statements.map { it.line to it.text }
+        val key = statements.map { it.line to it.text } + listOf(-1 to "") + defs
         if (key == renderedPlan) return
         if (statements.isEmpty()) {
             withContext(Dispatchers.EDT) {
@@ -158,9 +162,11 @@ class RenpySceneDesigner(
             return
         }
         withContext(Dispatchers.EDT) { status.text = "Rendering the scene…" }
-        val result = preview.scene(base, statements.map { RenpyScreenPreview.SceneStatement(relative, it.line, it.text) })
+        val result = preview.scene(base, statements.map { RenpyScreenPreview.SceneStatement(relative, it.line, it.text) },
+            definitions = defs.map { (line, text) -> RenpyScreenPreview.SceneStatement(relative, line, text) })
         withContext(Dispatchers.EDT) {
             plan = statements
+            definitions = defs
             renderedPlan = key
             show(result)
         }
@@ -173,9 +179,12 @@ class RenpySceneDesigner(
                 canvas.result = result
                 status.foreground = UIUtil.getContextHelpForeground()
                 val first = plan.first()
+                val cameras = plan.filter { it.kind == "camera" }.map { it.line }
                 status.text = "${result.sprites.size} image" + (if (result.sprites.size == 1) "" else "s") +
-                    ", from line ${first.line} (${plan.size} statement" + (if (plan.size == 1) "" else "s") + "), " +
-                    "rendered by Ren'Py in ${result.millis} ms. Click an image for its statement, drag it to move it."
+                    ", from line ${first.line} (${plan.size} statement" + (if (plan.size == 1) "" else "s") + ")" +
+                    (if (cameras.isEmpty()) "" else ", camera from line " + cameras.joinToString(", ")) +
+                    ", rendered by Ren'Py in ${result.millis} ms. Click an image for its statement, drag it to move it; " +
+                    "the caret's image zooms by its corner and turns by the handle above it."
             }
             is RenpyScreenPreview.Failed -> {
                 status.foreground = JBColor.RED
@@ -216,7 +225,31 @@ class RenpySceneDesigner(
      */
     fun move(sprite: RenpyScreenPreview.Sprite, dx: Double, dy: Double): Boolean {
         val result = canvas.result ?: return false
+        // A camera moves, zooms or turns the layer: the move is the layer's.
+        val (lx, ly) = sprite.toLayerDelta(dx, dy)
+        val xpos = RenpyScenePlan.fraction(sprite.posX + lx, result.width)
+        val ypos = RenpyScenePlan.fraction(sprite.posY + ly, result.height)
+        return rewrite(sprite, "Move ${sprite.tag}") { text, indent -> RenpyScenePlan.withPosition(text, indent, xpos, ypos) }
+    }
+
+    /** Zooms [sprite] by [factor] (its statement's block gets `zoom`, times what it had). One undo step. */
+    fun zoom(sprite: RenpyScreenPreview.Sprite, factor: Double): Boolean {
+        if (factor <= 0.0 || factor.isNaN()) return false
+        val zoom = (sprite.zoom * factor).coerceIn(0.01, 100.0)
+        return rewrite(sprite, "Zoom ${sprite.tag}") { text, indent -> RenpyScenePlan.withZoom(text, indent, zoom) }
+    }
+
+    /** Turns [sprite] [degrees] more, clockwise (its statement's block gets `rotate`). One undo step. */
+    fun rotate(sprite: RenpyScreenPreview.Sprite, degrees: Double): Boolean {
+        var angle = (sprite.rotate + degrees) % 360.0
+        if (angle > 180.0) angle -= 360.0
+        if (angle <= -180.0) angle += 360.0
+        return rewrite(sprite, "Rotate ${sprite.tag}") { text, indent -> RenpyScenePlan.withRotate(text, indent, angle) }
+    }
+
+    private fun rewrite(sprite: RenpyScreenPreview.Sprite, name: String, edit: (String, String) -> String): Boolean {
         val statement = statementOf(sprite) ?: return false
+        if (statement.kind == "scene") return false
         val element = statement.element
         if (!element.isValid) return false
         val document = textEditor.editor.document
@@ -225,13 +258,35 @@ class RenpySceneDesigner(
         val lineStart = document.getLineStartOffset(document.getLineNumber(start))
         val indent = document.charsSequence.subSequence(lineStart, start).toString()
         if (indent.isNotBlank()) return false
-        val xpos = RenpyScenePlan.fraction(sprite.posX + dx, result.width)
-        val ypos = RenpyScenePlan.fraction(sprite.posY + dy, result.height)
-        val replacement = RenpyScenePlan.withPosition(original, indent, xpos, ypos)
-        WriteCommandAction.runWriteCommandAction(project, "Move ${sprite.tag}", null, {
+        val replacement = edit(original, indent)
+        WriteCommandAction.runWriteCommandAction(project, name, null, {
             document.replaceString(start, start + original.length, replacement)
         })
         return true
+    }
+
+    /** The image of the caret's statement: the one with handles (not what `scene` showed). */
+    fun selectedSprite(): RenpyScreenPreview.Sprite? {
+        val caretLine = textEditor.editor.caretModel.logicalPosition.line + 1
+        return canvas.result?.sprites?.lastOrNull { s -> statementOf(s)?.let { it.line == caretLine && it.kind != "scene" } == true }
+    }
+
+    /**
+     * Where [sprite]'s handles are, in the canvas: zoom (its bottom-right corner) and rotate
+     * (above it), kept inside the scene drawn when the box goes past its edge.
+     */
+    fun handlesOf(sprite: RenpyScreenPreview.Sprite): Pair<java.awt.Point, java.awt.Point>? {
+        val result = canvas.result ?: return null
+        val zoom = pointOf(sprite.x + sprite.width, sprite.y + sprite.height) ?: return null
+        val top = pointOf(sprite.x + sprite.width / 2, sprite.y) ?: return null
+        val topLeft = pointOf(0.0, 0.0) ?: return null
+        val bottomRight = pointOf(result.width.toDouble(), result.height.toDouble()) ?: return null
+        val inset = JBUI.scale(HANDLE)
+        fun inside(x: Int, y: Int) = java.awt.Point(
+            x.coerceIn(topLeft.x + inset, maxOf(topLeft.x + inset, bottomRight.x - inset)),
+            y.coerceIn(topLeft.y + inset, maxOf(topLeft.y + inset, bottomRight.y - inset)),
+        )
+        return inside(zoom.x, zoom.y) to inside(top.x, top.y - JBUI.scale(ROTATE_STALK))
     }
 
     private inner class Canvas : JComponent() {
@@ -241,10 +296,16 @@ class RenpySceneDesigner(
         private var click: RenpyScreenPreview.Sprite? = null
         private var dragStart: java.awt.Point? = null
         private var dragAt: java.awt.Point? = null
+        private var handle: Handle? = null
 
         init {
             val mouse = object : MouseAdapter() {
                 override fun mouseMoved(e: MouseEvent) {
+                    handleAt(e.point)?.let { (h, _) ->
+                        toolTipText = if (h == Handle.ZOOM) "Drag to zoom (zoom)" else "Drag to turn (rotate)"
+                        cursor = Cursor.getPredefinedCursor(if (h == Handle.ZOOM) Cursor.SE_RESIZE_CURSOR else Cursor.MOVE_CURSOR)
+                        return
+                    }
                     val s = at(e)
                     if (s != hover) {
                         hover = s
@@ -263,6 +324,15 @@ class RenpySceneDesigner(
                 }
 
                 override fun mousePressed(e: MouseEvent) {
+                    val grabbed = handleAt(e.point)
+                    handle = grabbed?.first
+                    if (grabbed != null) {
+                        drag = grabbed.second
+                        click = null
+                        dragStart = e.point
+                        dragAt = e.point
+                        return
+                    }
                     // The background (what `scene` showed) is clicked, not moved.
                     drag = at(e)?.takeIf { s -> statementOf(s)?.kind != "scene" }
                     click = at(e)
@@ -280,11 +350,17 @@ class RenpySceneDesigner(
                     val start = dragStart ?: return
                     val sprite = drag
                     val clicked = click
+                    val grabbed = handle
                     drag = null
                     click = null
+                    handle = null
                     val (scale, _, _) = placement() ?: return
                     val moved = abs(e.x - start.x) + abs(e.y - start.y) > 3
-                    if (moved && sprite != null) {
+                    if (moved && sprite != null && grabbed == Handle.ZOOM) {
+                        zoomFactor(sprite, start, e.point)?.let { zoom(sprite, it) }
+                    } else if (moved && sprite != null && grabbed == Handle.ROTATE) {
+                        rotate(sprite, turn(sprite, start, e.point))
+                    } else if (moved && sprite != null) {
                         move(sprite, (e.x - start.x) / scale, (e.y - start.y) / scale)
                     } else if (!moved && clicked != null) {
                         statementOf(clicked)?.let { navigate(it.line) }
@@ -294,6 +370,36 @@ class RenpySceneDesigner(
             }
             addMouseListener(mouse)
             addMouseMotionListener(mouse)
+        }
+
+        /** The handle of the selected image at [p], if any. */
+        private fun handleAt(p: java.awt.Point): Pair<Handle, RenpyScreenPreview.Sprite>? {
+            val s = selectedSprite() ?: return null
+            val (zoomAt, rotateAt) = handlesOf(s) ?: return null
+            val near = JBUI.scale(HANDLE) + 2
+            return when {
+                abs(p.x - zoomAt.x) <= near && abs(p.y - zoomAt.y) <= near -> Handle.ZOOM to s
+                abs(p.x - rotateAt.x) <= near && abs(p.y - rotateAt.y) <= near -> Handle.ROTATE to s
+                else -> null
+            }
+        }
+
+        /** The zoom a drag of the corner from [from] to [to] makes: about the image's position point. */
+        fun zoomFactor(s: RenpyScreenPreview.Sprite, from: java.awt.Point, to: java.awt.Point): Double? {
+            val (px, py) = s.screenPos
+            val pivot = pointOf(px, py) ?: return null
+            val d0 = Math.hypot((from.x - pivot.x).toDouble(), (from.y - pivot.y).toDouble())
+            val d1 = Math.hypot((to.x - pivot.x).toDouble(), (to.y - pivot.y).toDouble())
+            if (d0 < 4.0) return null
+            return d1 / d0
+        }
+
+        /** The turn (degrees, clockwise) a drag of the handle from [from] to [to] makes: about the image's centre. */
+        fun turn(s: RenpyScreenPreview.Sprite, from: java.awt.Point, to: java.awt.Point): Double {
+            val c = pointOf(s.x + s.width / 2, s.y + s.height / 2) ?: return 0.0
+            val a0 = Math.atan2((from.y - c.y).toDouble(), (from.x - c.x).toDouble())
+            val a1 = Math.atan2((to.y - c.y).toDouble(), (to.x - c.x).toDouble())
+            return Math.round(Math.toDegrees(a1 - a0)).toDouble()
         }
 
         private fun at(e: MouseEvent): RenpyScreenPreview.Sprite? {
@@ -339,7 +445,21 @@ class RenpySceneDesigner(
                 val w = (d.width * k).toInt().coerceAtMost(r.image.width - x0)
                 val h = (d.height * k).toInt().coerceAtMost(r.image.height - y0)
                 if (w > 0 && h > 0) {
-                    val target = rect(d, (now.x - start.x).toDouble(), (now.y - start.y).toDouble())
+                    val target = rect(d)
+                    val saved = g2.transform
+                    when (handle) {
+                        Handle.ZOOM -> zoomFactor(d, start, now)?.let { f ->
+                            val (px, py) = d.screenPos
+                            val p = pointOf(px, py)
+                            if (p != null) {
+                                g2.translate(p.x.toDouble(), p.y.toDouble())
+                                g2.scale(f, f)
+                                g2.translate(-p.x.toDouble(), -p.y.toDouble())
+                            }
+                        }
+                        Handle.ROTATE -> g2.rotate(Math.toRadians(turn(d, start, now)), target.centerX, target.centerY)
+                        null -> g2.translate((now.x - start.x).toDouble(), (now.y - start.y).toDouble())
+                    }
                     val old = g2.composite
                     g2.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.7f)
                     g2.drawImage(r.image.getSubimage(x0, y0, w, h), target.x.toInt(), target.y.toInt(), target.width.toInt(), target.height.toInt(), null)
@@ -347,10 +467,27 @@ class RenpySceneDesigner(
                     g2.color = SELECTED
                     g2.stroke = BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(4f, 4f), 0f)
                     g2.draw(target)
+                    g2.transform = saved
                 }
+            }
+            val selected = selectedSprite()
+            if (selected != null && (drag == null || handle == null)) {
+                val (zoomAt, rotateAt) = handlesOf(selected) ?: return
+                val size = JBUI.scale(HANDLE)
+                g2.stroke = BasicStroke(1f)
+                g2.color = SELECTED
+                val top = pointOf(selected.x + selected.width / 2, selected.y)
+                if (top != null) g2.drawLine(top.x, top.y, rotateAt.x, rotateAt.y)
+                g2.fillRect(zoomAt.x - size / 2, zoomAt.y - size / 2, size, size)
+                g2.fillOval(rotateAt.x - size / 2, rotateAt.y - size / 2, size, size)
+                g2.color = JBColor.PanelBackground
+                g2.drawRect(zoomAt.x - size / 2, zoomAt.y - size / 2, size, size)
+                g2.drawOval(rotateAt.x - size / 2, rotateAt.y - size / 2, size, size)
             }
         }
     }
+
+    enum class Handle { ZOOM, ROTATE }
 
     override fun getComponent(): JComponent = panel
     override fun getPreferredFocusedComponent(): JComponent = canvas
@@ -369,6 +506,8 @@ class RenpySceneDesigner(
     companion object {
         private val HOVER = JBColor(Color(0x3574F0), Color(0x548AF7))
         private val SELECTED = JBColor(Color(0xE5A000), Color(0xF2C55C))
+        private const val HANDLE = 8
+        private const val ROTATE_STALK = 24
 
         /** A `scene` or `show` statement at the start of a line. */
         private val SCENE = Regex("""(?m)^[ \t]+(scene|show)[ \t]+(?!screen\b)\w""")

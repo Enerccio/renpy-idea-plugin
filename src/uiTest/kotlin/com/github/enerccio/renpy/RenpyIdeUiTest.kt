@@ -1717,6 +1717,116 @@ class RenpyIdeUiTest {
     }
 
     /**
+     * The Scene view with a camera and a layered image typed in (not saved), and the handles of
+     * the caret's image: its corner zooms it, the one above turns it.
+     */
+    @Test
+    fun tui_sceneDesignerZoomsTurnsAndFollowsTheCamera() {
+        val script = projectDir!!.resolve("game/script.rpy")
+        val original = Files.readString(script)
+        val show = original.lines().indexOfFirst { it.trim() == "show sylvie green smile" }
+        assertTrue(show >= 0)
+        roomForTheEditor()
+        val designer = """
+            var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${script.js()}");
+            var ed = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedEditor(vf);
+            var d = ed.getPreviewEditor();
+            function mouseAt(id, x, y) { var c = d.getCanvasComponent();
+              c.dispatchEvent(new java.awt.event.MouseEvent(c, id, java.lang.System.currentTimeMillis(), 0, Math.round(x), Math.round(y), 1, false, java.awt.event.MouseEvent.BUTTON1)); }
+            function sprite(tag) { var r = d.getLastResult(); if (r == null || !r.getSprites) return null;
+              var s = r.getSprites(); for (var i = 0; i < s.size(); i++) if (s.get(i).getTag() == tag) return s.get(i); return null; }
+        """.trimIndent()
+        try {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByPath("${script.js()}");
+                var fem = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project);
+                fem.closeFile(vf);
+                fem.openFile(vf, true);
+                var ed = fem.getSelectedEditor(vf);
+                ed.setLayout(com.intellij.openapi.fileEditor.TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW);
+                var doc = ed.getEditor().getDocument();
+                com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project, new java.lang.Runnable({ run: function () {
+                    // At the end: a layered image; before her show: a camera, and the layered image shown.
+                    doc.insertString(doc.getTextLength(), "\nlayeredimage ide_li:\n    always:\n        Solid(\"#ff0000\", xysize=(200, 400))\n");
+                    doc.insertString(doc.getLineStartOffset($show), "    camera:\n        zoom 1.25\n    show ide_li at left\n");
+                } }));
+                ed.getEditor().getCaretModel().moveToLogicalPosition(new com.intellij.openapi.editor.LogicalPosition(${show + 3}, 4));
+                String(doc.getText().split("\n")[${show + 3}]);
+                """.trimIndent(),
+                edt = true,
+            ).let { assertEquals("    show sylvie green smile", it) }
+
+            // Both drawn through the camera.
+            val camera = waitFor("the scene through the camera", 180_000) {
+                js(
+                    """
+                    $designer
+                    var r = d.getLastResult(); var s = sprite("sylvie"); var li = sprite("ide_li");
+                    r == null ? "" : !r.getSprites ? "failed: " + r.getMessage() : s == null || li == null ? "" :
+                        "camera " + s.getMatrix().get(0) + ", layered " + Math.round(li.getWidth()) + "x" + Math.round(li.getHeight());
+                    """.trimIndent(),
+                ).takeIf { it.isNotEmpty() }
+            }
+            assertEquals("camera 1.25, layered 250x500", camera)
+
+            // Her corner dragged half as far again from her position point: zoom 1.5.
+            val zoomed = js(
+                """
+                $designer
+                var s = sprite("sylvie"); var h = d.handlesOf(s).getFirst();
+                var pos = s.getScreenPos(); var p = d.pointOf(pos.getFirst(), pos.getSecond());
+                mouseAt(java.awt.event.MouseEvent.MOUSE_PRESSED, h.x, h.y);
+                mouseAt(java.awt.event.MouseEvent.MOUSE_DRAGGED, p.x + (h.x - p.x) * 1.2, p.y + (h.y - p.y) * 1.2);
+                mouseAt(java.awt.event.MouseEvent.MOUSE_RELEASED, p.x + (h.x - p.x) * 1.5, p.y + (h.y - p.y) * 1.5);
+                String(ed.getEditor().getDocument().getText().split("\n").slice(${show + 3}, ${show + 5}).join("|"));
+                """.trimIndent(),
+                edt = true,
+            )
+            val zoom = Regex("""^    show sylvie green smile:\|        zoom (\d\.\d+)$""").find(zoomed)
+            assertNotNull(zoomed, zoom)
+            assertEquals(1.5, zoom!!.groupValues[1].toDouble(), 0.03)
+            val drawnZoom = waitFor("her zoom drawn", 60_000) {
+                js("$designer\nvar s = sprite(\"sylvie\"); s != null && s.getZoom() != 1.0 ? String(s.getZoom()) : \"\";").takeIf { it.isNotEmpty() }
+            }
+            assertEquals(zoom.groupValues[1].toDouble(), drawnZoom.toDouble(), 0.001)
+
+            // The handle above her turned a quarter clockwise about her centre: rotate 90.
+            val turned = js(
+                """
+                $designer
+                var s = sprite("sylvie"); var h = d.handlesOf(s).getSecond();
+                var c = d.pointOf(s.getX() + s.getWidth() / 2, s.getY() + s.getHeight() / 2);
+                var vx = h.x - c.x, vy = h.y - c.y;
+                mouseAt(java.awt.event.MouseEvent.MOUSE_PRESSED, h.x, h.y);
+                mouseAt(java.awt.event.MouseEvent.MOUSE_DRAGGED, c.x - vy * 0.7 + vx * 0.7, c.y + vx * 0.7 + vy * 0.7);
+                mouseAt(java.awt.event.MouseEvent.MOUSE_RELEASED, c.x - vy, c.y + vx);
+                String(ed.getEditor().getDocument().getText().split("\n").slice(${show + 3}, ${show + 6}).join("|"));
+                """.trimIndent(),
+                edt = true,
+            )
+            assertTrue(turned, Regex("""^    show sylvie green smile:\|        rotate (89|90|91)\.0\|        zoom 1\.\d+$""").matches(turned) ||
+                Regex("""^    show sylvie green smile:\|        zoom 1\.\d+\|        rotate (89|90|91)\.0$""").matches(turned))
+            waitFor("her turn drawn", 60_000) {
+                js("$designer\nvar s = sprite(\"sylvie\"); s != null && Math.abs(s.getRotate()) > 80 ? String(s.getRotate()) : \"\";").takeIf { it.isNotEmpty() }
+            }
+        } finally {
+            js(
+                """
+                var vf = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath("${script.js()}");
+                app.invokeAndWait(new java.lang.Runnable({ run: function () {
+                    var doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(vf);
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().reloadFromDisk(doc);
+                    com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).closeFile(vf);
+                } }));
+                "ok";
+                """.trimIndent(),
+            )
+            assertEquals(original, Files.readString(script))
+        }
+    }
+
+    /**
      * The ATL preview: a transform typed into `script.rpy` (not saved) plays on a silhouette and
      * on an image picked by name, for as long as it lasts; in a label, the scene at the caret
      * plays, an ATL block on a `show` included; a click on the picture goes to its line.

@@ -62,6 +62,72 @@ class RenpyScenePlanTest : BasePlatformTestCase() {
         assertEquals("1.0", RenpyScenePlan.fraction(720.0, 720))
     }
 
+    /** A `scene` keeps the camera: the camera statements before it count. */
+    fun testCamera() {
+        val text = """
+            label start:
+                camera:
+                    zoom 1.2
+                scene bg room
+                show eileen happy
+                camera at sway
+                "Hi."
+        """.trimIndent() + "\n"
+        assertEquals(listOf("2: camera:\n    zoom 1.2", "4: scene bg room", "5: show eileen happy", "6: camera at sway"), planAt(text, "\"Hi.\""))
+        assertEquals(listOf("camera", "scene", "show", "camera"),
+            RenpyScenePlan.statementsAt(myFixture.file, text.indexOf("\"Hi.\"")).map { it.kind })
+        // The ATL window plays the same, the camera first.
+        val plan = RenpyAtlPlan.at(myFixture.file, text.indexOf("\"Hi.\""), "game/script.rpy")!!
+        assertEquals(listOf(2, 4, 5, 6), plan.statements.map { it.line })
+    }
+
+    /** The file's images (layered too) and transforms, run before the scene so edits show unsaved. */
+    fun testDefinitions() {
+        val text = """
+            define e = Character("Eileen")
+            image bg room = "room.png"
+            layeredimage eileen:
+                always:
+                    "eileen_base"
+                group face:
+                    attribute happy default
+                    attribute sad
+            init:
+                transform t:
+                    zoom 2
+            label start:
+                scene bg room
+        """.trimIndent() + "\n"
+        val file = myFixture.configureByText("script.rpy", text)
+        assertEquals(listOf(2, 3, 10), RenpyScenePlan.definitions(file).map { it.first })
+        assertEquals("transform t:\n    zoom 2", RenpyScenePlan.definitions(file).last().second)
+        // The ATL window on a layered image: the image, with the attribute at the caret.
+        fun plan(marker: String) = RenpyAtlPlan.at(file, text.indexOf(marker), "game/script.rpy")!!
+        assertEquals("show eileen sad", plan("attribute sad").statements.last().text)
+        assertEquals("layeredimage eileen sad", plan("attribute sad").title)
+        assertEquals("show eileen", plan("always").statements.last().text)
+        assertEquals(3, plan("always").definitions.single().line)
+    }
+
+    /** What the handles write: the block's opening properties, with what else they set kept. */
+    fun testZoomRotateAndPositionEdits() {
+        assertEquals("show eileen:\n    zoom 1.5", RenpyScenePlan.withZoom("show eileen", "", 1.5))
+        assertEquals("show eileen:\n    rotate -30.0", RenpyScenePlan.withRotate("show eileen", "", -30.0))
+        // Replaced where the block sets it, the rest of the line kept; not after the block starts moving.
+        assertEquals("show eileen:\n    zoom 2.0 xalign 0.5 alpha 0.5\n    linear 1.0 zoom 1.0",
+            RenpyScenePlan.withZoom("show eileen:\n    xalign 0.5 zoom 1.2 alpha 0.5\n    linear 1.0 zoom 1.0", "", 2.0))
+        assertEquals("show eileen:\n    rotate 45.0 # tilt\n    alpha 0.5",
+            RenpyScenePlan.withRotate("show eileen:\n    rotate 10 # tilt\n    alpha 0.5\n    rotate 20", "", 45.0))
+        // A position that came from `xalign` keeps its anchor.
+        assertEquals("show eileen:\n    xpos 0.3 ypos 1.0 xanchor 1.0",
+            RenpyScenePlan.withPosition("show eileen:\n    xalign 1.0", "", "0.3", "1.0"))
+        assertEquals("show eileen:\n    xpos 0.3 ypos 1.0 anchor (0.5, 1.0) zoom 2",
+            RenpyScenePlan.withPosition("show eileen:\n    align (0.5, 1.0) zoom 2", "", "0.3", "1.0"))
+        // A comment line or a deeper line is passed over; a property-like warper is not a property.
+        assertEquals("show eileen:\n    zoom 3.0\n    # start\n    ease_quad 1.0 zoom 1.0",
+            RenpyScenePlan.withZoom("show eileen:\n    # start\n    ease_quad 1.0 zoom 1.0", "", 3.0))
+    }
+
     /** What the ATL preview animates: the transform, the image or the scene at the caret. */
     fun testAtlPlan() {
         val text = """
@@ -108,7 +174,8 @@ class RenpyScenePlanTest : BasePlatformTestCase() {
         val scene = plan("\"Hi.\"")!!
         assertEquals(RenpyAtlPlan.Kind.SCENE, scene.kind)
         assertEquals(listOf(16 to "scene bg room", 17 to "show eileen happy at bounce"), scene.statements.map { it.line to it.text })
-        assertTrue(scene.definitions.isEmpty())
+        // The file's images and transforms come first, as the editor has them.
+        assertEquals(listOf(1, 6, 9, 14), scene.definitions.map { it.line })
     }
 
     /** A `with` plays from the scene when the game last waited (or last played a transition); a clause from just before. */

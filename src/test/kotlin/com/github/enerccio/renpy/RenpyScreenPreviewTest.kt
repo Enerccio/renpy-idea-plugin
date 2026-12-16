@@ -238,6 +238,89 @@ class RenpyScreenPreviewTest : BasePlatformTestCase() {
         assertFalse(Files.exists(base.resolve("traceback.txt")))
     }
 
+    /** A layered image defined as the editor has it, under a camera; the zoom and turn a block gives an image. */
+    fun testSceneLayeredImagesAndCamera() {
+        val sdk = sdk ?: return
+        RenpyProjectSettings.getInstance(project).sdkName = sdk.name
+        copyTheQuestion(sdk)
+        val preview = RenpyScreenPreview.getInstance(project)
+        fun st(line: Int, text: String) = RenpyScreenPreview.SceneStatement("game/script.rpy", line, text)
+        val layered = st(200, """
+            layeredimage ide_li:
+                always:
+                    Solid("#ff0000", xysize=(200, 400))
+                group face:
+                    attribute happy default:
+                        Solid("#00ff00", xysize=(100, 100))
+                    attribute sad:
+                        Solid("#0000ff", xysize=(100, 100))
+        """.trimIndent())
+        fun scene(vararg statements: RenpyScreenPreview.SceneStatement): RenpyScreenPreview.SceneRendered {
+            val r = blocking { preview.scene(base, statements.toList(), definitions = listOf(layered)) }
+            return r as? RenpyScreenPreview.SceneRendered ?: throw AssertionError(r.toString())
+        }
+        fun rgb(r: RenpyScreenPreview.SceneRendered, x: Double, y: Double): Int {
+            val k = r.image.width.toDouble() / r.width
+            val px = (x * k).toInt()
+            val py = (y * k).toInt()
+            if (px !in 0 until r.image.width || py !in 0 until r.image.height) return -1
+            return r.image.getRGB(px, py) and 0xFFFFFF
+        }
+
+        // Its default attribute, then another: the parts of the layered image, where Ren'Py puts it.
+        val plain = scene(st(26, "scene black"), st(31, "show ide_li"))
+        val li = plain.sprites.single { it.tag == "ide_li" }
+        assertEquals(listOf(540.0, 320.0, 200.0, 400.0), listOf(li.x, li.y, li.width, li.height))
+        assertEquals(0x00FF00, rgb(plain, 590.0, 370.0))
+        assertEquals(0xFF0000, rgb(plain, 600.0, 600.0))
+        assertEquals(0x0000FF, rgb(scene(st(26, "scene black"), st(31, "show ide_li sad")), 590.0, 370.0))
+        assertEquals(listOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), li.matrix)
+
+        // A camera zooms and moves the layer: the box and the matrix follow what is drawn.
+        for (camera in listOf("camera:\n    zoom 1.5", "camera:\n    zoom 0.5 xoffset 100", "camera:\n    rotate 90")) {
+            val r = scene(st(20, camera), st(26, "scene black"), st(31, "show ide_li sad"))
+            val s = r.sprites.single { it.tag == "ide_li" }
+            // The face (blue) is the top-left quarter of the image's box... turned with the layer.
+            val (fx, fy) = s.toScreen(540.0 + 50.0, 320.0 + 50.0)
+            assertEquals(camera, 0x0000FF, rgb(r, fx, fy))
+            val (bx, by) = s.toScreen(540.0 + 50.0, 320.0 + 150.0)
+            assertEquals(camera, 0xFF0000, rgb(r, bx, by))
+            val (cx, cy) = s.toScreen(640.0, 520.0)
+            assertEquals(camera, s.x + s.width / 2, cx, 1.0)
+            assertEquals(camera, s.y + s.height / 2, cy, 1.0)
+        }
+        val zoomed = scene(st(20, "camera:\n    zoom 2.0"), st(26, "scene black"), st(31, "show ide_li sad")).sprites.single { it.tag == "ide_li" }
+        assertEquals(listOf(1080.0, 640.0, 400.0, 800.0), listOf(zoomed.x, zoomed.y, zoomed.width, zoomed.height))
+        // A move on the screen is half as far in the layer.
+        assertEquals(50.0 to 25.0, zoomed.toLayerDelta(100.0, 50.0))
+
+        // The zoom and turn the statement's block gives (not the `at` list's).
+        val turned = scene(st(26, "scene black"), st(31, "show ide_li sad:\n    zoom 1.5\n    rotate 30")).sprites.single { it.tag == "ide_li" }
+        assertEquals(1.5, turned.zoom, 0.001)
+        assertEquals(30.0, turned.rotate, 0.001)
+        assertEquals(1.0, li.zoom, 0.001)
+        assertEquals(0.0, li.rotate, 0.001)
+        // What the handles write is what Ren'Py then shows.
+        val written = RenpyScenePlan.withZoom(RenpyScenePlan.withRotate("show ide_li sad:\n    zoom 1.5\n    rotate 30", "", 45.0), "", 2.0)
+        val again = scene(st(26, "scene black"), st(31, written)).sprites.single { it.tag == "ide_li" }
+        assertEquals(2.0, again.zoom, 0.001)
+        assertEquals(45.0, again.rotate, 0.001)
+
+        // The ATL window plays it too, from the same definition: an attribute as `show` picks it.
+        val frames = blocking { preview.atl(base, "li", listOf(layered), listOf(st(1, "scene ide_atl_background"), st(2, "show ide_li sad")), 0.0, 5, 20, 320) }
+        assertTrue(frames.toString(), frames is RenpyScreenPreview.AtlFrames && frames.done && frames.frames.size == 1)
+        val f = (frames as RenpyScreenPreview.AtlFrames).frames[0]
+        // (Blue, give or take the scaling's rounding.)
+        val face = f.getRGB((590 * 320 / 1280), (370 * 320 / 1280))
+        assertTrue(Integer.toHexString(face), (face shr 16 and 0xFF) < 8 && (face shr 8 and 0xFF) < 8 && (face and 0xFF) > 247)
+
+        // A broken definition is reported at its line.
+        val broken = blocking {
+            preview.scene(base, listOf(st(26, "scene black")), definitions = listOf(st(200, "layeredimage ide_li:\n    attribute")))
+        }
+        assertTrue(broken.toString(), broken is RenpyScreenPreview.Failed && broken.line == 200)
+    }
+
     /** ATL over time: frames until nothing moves, a request going on from the last, a `repeat` that never ends. */
     fun testAtlFrames() {
         val sdk = sdk ?: return

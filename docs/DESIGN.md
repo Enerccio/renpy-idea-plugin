@@ -440,22 +440,49 @@ A script with `scene`/`show` statements (and no screens, which have the screen d
 with a "Scene" view beside the editor (hidden at first). It shows the scene at the caret as the
 project's Ren'Py draws it.
 
-- **Which statements** (`RenpyScenePlan`): the `scene`, `show` and `hide` statements up to the
-  caret's line, from the last `scene`. Only the path to the caret counts: a statement inside a
+- **Which statements** (`RenpyScenePlan`): the `scene`, `show`, `hide` and `camera` statements
+  up to the caret's line, from the last `scene`, after the `camera` statements before it (a
+  `scene` clears the layer and its `show layer` list, not the camera list:
+  `SceneLists.clear` leaves `camera_list`). `show layer` is a `show` and comes along. Only the path to the caret counts: a statement inside a
   block (an `if` or `menu` branch) is taken only when that block holds the caret, but labels'
   own blocks are read in order, as the story falls through them. `show screen`/`hide screen` are
   left out. Each is sent dedented, its ATL block included, with its line.
+- **Definitions.** The file's `image`, `layeredimage` and `transform` statements (top level or in
+  `init` blocks) are sent too, as the editor has them, and run first in the init phase (the
+  parser wraps them in `init` nodes; `layeredimage` is a creator-defined statement, run by its
+  `execute`). So a layered image edited and not saved shows as edited. The ATL window sends the
+  same definitions in scene mode; on a `layeredimage` it shows that image (`show name`, or
+  `show name attr` with the caret on an `attribute attr` line).
 - **Rendering** (the preview hook's `scene` request): in a new context (menu flags off, as the
   game's start leaves them) each statement is parsed with `renpy.parser.parse` and only its
-  Show/Scene/Hide nodes run; then `interface.compute_scene` composes the layers, which are
+  Show/Scene/Hide/ShowLayer/Camera nodes run; then `interface.compute_scene` composes the layers, which are
   rendered and saved like a screen. Each shown image reports the box it was drawn in (the first
   render made of its displayable), its position point (`get_placement()`, resolved to pixels)
   and the index of the statement that last showed its tag.
+- **Through the camera.** The walk over the render tree carries a matrix to the screen: a child
+  at offset (x, y) of a render with a `reverse` matrix is drawn by parent · offset(x, y) ·
+  reverse (checked against the pixels with a camera that zooms, zooms and moves, and turns 90°:
+  the offset is outside the reverse, not inside). An image's box is its corners through that,
+  and its `matrix` maps its layer's pixels (where its position is) to the screen; a drag is
+  turned back into the layer by the matrix's inverse.
 - **Click** an image: the caret goes to its statement. The caret's statement's image is outlined.
 - **Drag** an image (not the background): its statement gets `xpos X ypos Y` (fractions of the
   screen, three decimals) in its ATL block, which Ren'Py applies over the `at` list, so it wins
   over `at left`. A block line that sets only the position is replaced; otherwise the line goes
   first in the block, which is made if missing (after any `with` clause). One undo step.
+- **Block edits** (`RenpyScenePlan.withProperty`): only the block's opening lines are read, those
+  made of transform properties alone, up to the first line that is not (`linear …`, a warper:
+  what follows is the animation). Of those, what the edit sets goes, with what it implied kept
+  (`xalign 1.0` keeps `xanchor 1.0`, `align (a, b)` keeps `anchor (a, b)`), and the new value takes
+  the first such line's place, else goes first. So the position, zoom or turn the block starts
+  with is the one written, and nothing later in its opening overrides it.
+- **Handles.** The caret's statement's image (not the `scene`'s) has a zoom handle on its box's
+  bottom-right corner and a rotate handle above its top. Zooming is about its position point:
+  the factor is the ratio of the distances from it, times the `zoom` its block had (the hook
+  reports the block's own `zoom` and `rotate`: the block is the outermost transform, and without
+  a block they are 1 and 0, since a new block wraps the `at` list). Turning is about the box's
+  centre, in whole degrees, clockwise as Ren'Py turns. Handles stay inside the drawn scene when the
+  box goes past its edge. A ghost of the image shows the change while dragging.
 
 ### 4.23 ATL preview (v0.13)
 

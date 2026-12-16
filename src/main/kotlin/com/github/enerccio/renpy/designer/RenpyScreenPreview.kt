@@ -96,11 +96,32 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
     ) : Result
     data class Failed(val message: String, val file: String?, val line: Int?) : Result
 
-    /** An image of the scene: [statement] is the index of the statement that last showed it; [posX], [posY] its position point. */
+    /**
+     * An image of the scene: [statement] is the index of the statement that last showed it; [x],
+     * [y], [width], [height] the box it is drawn in on the screen. [posX], [posY] is its position
+     * point in its layer's pixels, and [matrix] (a, b, c, d, e, f) maps those to the screen's
+     * (x' = a x + b y + e, y' = c x + d y + f): a camera moves, zooms or turns a layer.
+     * [zoom] and [rotate] are what its statement's ATL block gives it (1 and 0 without one).
+     */
     data class Sprite(
         val statement: Int, val layer: String, val tag: String, val name: String,
         val x: Double, val y: Double, val width: Double, val height: Double, val posX: Double, val posY: Double,
-    )
+        val matrix: List<Double> = listOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), val zoom: Double = 1.0, val rotate: Double = 0.0,
+    ) {
+        /** A point of the layer on the screen. */
+        fun toScreen(lx: Double, ly: Double): Pair<Double, Double> =
+            (matrix[0] * lx + matrix[1] * ly + matrix[4]) to (matrix[2] * lx + matrix[3] * ly + matrix[5])
+
+        /** A move on the screen as a move in the layer. */
+        fun toLayerDelta(dx: Double, dy: Double): Pair<Double, Double> {
+            val det = matrix[0] * matrix[3] - matrix[1] * matrix[2]
+            if (Math.abs(det) < 1e-9) return dx to dy
+            return ((matrix[3] * dx - matrix[1] * dy) / det) to ((-matrix[2] * dx + matrix[0] * dy) / det)
+        }
+
+        /** Where the position point is on the screen. */
+        val screenPos: Pair<Double, Double> get() = toScreen(posX, posY)
+    }
 
     data class SceneRendered(val image: BufferedImage, val width: Int, val height: Int, val sprites: List<Sprite>, val millis: Long) : Result
 
@@ -245,8 +266,14 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
         Failed(e.message ?: e.toString(), null, null)
     }
 
-    /** Renders the scene [statements] (`scene`, `show`, `hide`) set up, run in order in a new context. */
-    suspend fun scene(base: Path, statements: List<SceneStatement>, device: Device = Device.DESKTOP, language: String? = null): Result = try {
+    /**
+     * Renders the scene [statements] (`scene`, `show`, `hide`, `camera`) set up, run in order in a
+     * new context, after the `image`/`layeredimage`/`transform` statements of [definitions].
+     */
+    suspend fun scene(
+        base: Path, statements: List<SceneStatement>, device: Device = Device.DESKTOP, language: String? = null,
+        definitions: List<SceneStatement> = emptyList(),
+    ): Result = try {
         call(base, device) { server ->
             val out = dir.resolve("images").resolve(id(base) + "-scene-" + device.name.lowercase() + ".rgba")
             Files.createDirectories(out.parent)
@@ -255,11 +282,13 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
                 addProperty("op", "scene")
                 addProperty("out", out.toString())
                 addProperty("language", language.orEmpty())
-                add("statements", com.google.gson.JsonArray().apply {
-                    statements.forEach { st ->
+                fun list(items: List<SceneStatement>) = com.google.gson.JsonArray().apply {
+                    items.forEach { st ->
                         add(JsonObject().apply { addProperty("file", st.file); addProperty("line", st.line); addProperty("text", st.text) })
                     }
-                })
+                }
+                add("definitions", list(definitions))
+                add("statements", list(statements))
             })
             answer.get("error")?.takeUnless { it.isJsonNull }?.let {
                 return@call Failed(it.asString, answer.get("file")?.takeUnless { f -> f.isJsonNull }?.asString,
@@ -271,7 +300,8 @@ class RenpyScreenPreview(private val project: Project, private val scope: Corout
             val sprites = answer.getAsJsonArray("sprites").map { e ->
                 val o = e.asJsonObject
                 Sprite(o.get("statement").asInt, o.get("layer").asString, o.get("tag").asString, o.get("name").asString,
-                    o.get("x").asDouble, o.get("y").asDouble, o.get("w").asDouble, o.get("h").asDouble, o.get("posx").asDouble, o.get("posy").asDouble)
+                    o.get("x").asDouble, o.get("y").asDouble, o.get("w").asDouble, o.get("h").asDouble, o.get("posx").asDouble, o.get("posy").asDouble,
+                    o.getAsJsonArray("matrix").map { it.asDouble }, o.get("zoom").asDouble, o.get("rotate").asDouble)
             }
             SceneRendered(image, answer.get("width").asInt, answer.get("height").asInt, sprites, (System.nanoTime() - started) / 1_000_000)
         }

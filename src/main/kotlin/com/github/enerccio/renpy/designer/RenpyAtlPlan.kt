@@ -10,6 +10,7 @@ import com.intellij.psi.util.PsiTreeUtil
  * What the ATL preview animates at a place in a script:
  * - in a `transform`: the transform on an image ([SAMPLE], Ren'Py's silhouette, unless another is picked);
  * - in an `image` with an ATL block: that image;
+ * - in a `layeredimage`: that image, with the attribute at the caret (`attribute happy`) if any;
  * - elsewhere in a label: the scene there, as [RenpyScenePlan] sets it up, from the last statement.
  * Definitions are sent as the editor has them, so edits show without saving.
  */
@@ -19,6 +20,8 @@ object RenpyAtlPlan {
     private const val IDE = "<ide>"
 
     enum class Kind { TRANSFORM, IMAGE, SCENE }
+
+    private val ATTRIBUTE = Regex("""^\s*attribute\s+(\w+)""")
 
     /** A statement to run: [file] relative to the game's base (or `<ide>`), [line] 1-based. */
     data class Step(val file: String, val line: Int, val text: String)
@@ -57,6 +60,14 @@ object RenpyAtlPlan {
                 val header = decl.text.lineSequence().first().substringBefore(" #").trimEnd()
                 if (!header.endsWith(":")) return null
                 val definition = Step(relative, lineOf(decl.textRange.startOffset), RenpyScenePlan.dedent(decl, text))
+                if (header.startsWith("layeredimage")) {
+                    // The attribute the caret is on, as `show eileen happy` would pick it.
+                    val line = StringUtil.offsetToLineNumber(text, offset)
+                    val lineText = text.lines().getOrNull(line).orEmpty()
+                    val attribute = ATTRIBUTE.find(lineText)?.groupValues?.get(1)
+                    val shown = if (attribute != null) "$name $attribute" else name
+                    return Plan(Kind.IMAGE, "layeredimage $shown", definition.line, listOf(definition), listOf(background, Step(IDE, 1, "show $shown")))
+                }
                 return Plan(Kind.IMAGE, "image $name", definition.line, listOf(definition), listOf(background, Step(IDE, 1, "show $name")))
             }
             else -> {
@@ -68,10 +79,14 @@ object RenpyAtlPlan {
                 val lastScene = all.indexOfLast { it.kind == "scene" }.coerceAtLeast(0)
                 val from = if (transition == null) lastScene
                 else minOf(lastScene, all.subList(0, transition.old).indexOfLast { it.kind == "scene" }.coerceAtLeast(0))
-                val statements = all.drop(from)
+                // The camera statements before it come first: a `scene` keeps the camera.
+                val statements = RenpyScenePlan.from(all, from)
+                val cameras = statements.size - (all.size - from)
                 val title = if (transition != null) "${transition.expression} at line ${statements.last().line}" else "the scene at line ${lineOf(offset)}"
-                return Plan(Kind.SCENE, title, statements.last().line, emptyList(),
-                    statements.map { Step(relative, it.line, it.text) }, transition?.expression, (transition?.old ?: 0) - from)
+                val definitions = RenpyScenePlan.definitions(file).map { (line, t) -> Step(relative, line, t) }
+                return Plan(Kind.SCENE, title, statements.last().line, definitions,
+                    statements.map { Step(relative, it.line, it.text) }, transition?.expression,
+                    if (transition == null) 0 else transition.old - from + cameras)
             }
         }
     }
